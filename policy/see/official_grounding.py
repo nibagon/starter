@@ -1,0 +1,168 @@
+"""Ground placement clauses in the perceived fasteners, surveyed seats and finished-scene RGB."""
+import re
+import cv2
+import numpy as np
+from .official_parts import KINDS
+
+
+def seat_packets(fixture,pose):
+    spec=fixture.spec
+    out={}
+    for key,local in fixture.sites.items():
+        point=fixture.world(local[None],pose)[0]
+        common=dict(id=key,centre_base=point.tolist(),top_z_base=float(point[2]),axis_base=[0.,0.,1.],yaw_base=float(pose[2]))
+        if key=="tray":
+            tray=spec["tray"]
+            packet=dict(kind="tray",floor_z_base=fixture.table+.001*tray["floor_z"],
+                        tray_inner_half_xy=[.0005*np.ptp(tray["inner_x"]),.0005*np.ptp(tray["inner_y"])])
+        else:
+            s=next(s for s in spec["bores"]+spec["hex_pockets"] if s["id"]==key)
+            packet=dict(kind="hole_vertical" if "diameter" in s else "hex_pocket",
+                        floor_z_base=fixture.table+.001*s["floor_z"],chamfer=.001*s["mouth_chamfer"],
+                        intended_size=key.split("_")[1])
+            if "diameter" in s:packet["diameter"]=.001*s["diameter"]
+            else:packet.update(across_flats=.001*s["across_flats"],flat_normal_yaw_base=float(pose[2]+np.pi/2))
+        out[key]=common|packet
+    return out
+
+
+def clauses(sentence):
+    text=sentence.lower().replace("-"," ")
+    chunks=re.split(r"\b(?:and then|then|and|afterwards)\b",text)
+    result=[]
+    for chunk in chunks:
+        found=re.search(r"\b(bolt|nut|washer)s?\b",chunk)
+        if found:
+            result.append([found.group(1),chunk.strip()])
+        elif result:
+            result[-1][1]+=" "+chunk.strip()
+    if len(result)>1:
+        # A common destination can follow a coordinated noun phrase.
+        for i in range(len(result)-1):
+            if not re.search(r"tray|pocket|hole|bore|shank",result[i][1]):
+                rest=re.search(r"\b(?:in|into|to|on)\b.*",result[i+1][1])
+                if rest:result[i][1]+=" "+rest.group()
+    return result
+
+
+def disappeared(part,cam,current,goal):
+    uv=np.rint(cam.pixels(part["pos"][None])[0]).astype(int)
+    x,y=uv
+    radius=12
+    if not (0<=x<640 and 0<=y<360):return None
+    sl=np.s_[max(0,y-radius):min(360,y+radius+1),max(0,x-radius):min(640,x+radius+1)]
+    visible=current[sl]>0
+    if visible.sum()<7:return None
+    remaining=cv2.dilate(np.uint8(goal[sl]>0),np.ones((3,3),np.uint8))
+    return float(np.mean(remaining[visible]==0))
+
+
+def goal_evidence(part,seat,goal_masks,goal_cameras):
+    xyz=np.asarray(seat["centre_base"]).copy()
+    spec=part["dimensions"]
+    radius=.5*spec.get("across_flats",spec.get("outer_diameter",.025))
+    if seat["kind"]=="hex_pocket":
+        xyz[2]=seat["floor_z_base"]+.5*spec.get("thickness",.015)
+    elif seat["kind"]=="hole_vertical":
+        xyz[2]+=.5*spec.get("head_height",spec.get("thickness",.01))
+    scores=[]
+    for mask,cam in zip(goal_masks,goal_cameras):
+        pt=cam.pixels(xyz[None])[0]
+        depth=(xyz-cam.base_from_optical[:3,3])@cam.base_from_optical[:3,2]
+        if depth<=0 or not np.all((pt>2)&(pt<[637,357])):continue
+        size=max(3.,radius*cam.K[0,0]/depth)
+        x,y=np.rint(pt).astype(int)
+        k=int(np.ceil(size))
+        a,b=max(0,x-k),max(0,y-k)
+        patch=mask[b:min(y+k+1,360),a:min(x+k+1,640)]
+        yy,xx=np.indices(patch.shape)
+        weight=np.exp(-((xx+a-pt[0])**2+(yy+b-pt[1])**2)/(size**2))
+        match=patch==KINDS.index(part["kind"])+1
+        scores.append(float(np.sum(weight*(.65*(patch>0)+.35*match))/weight.sum()))
+    return max(scores,default=0.)
+
+
+def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_cameras):
+    plan=[]
+    used=set()
+    missing=[]
+    requests=clauses(sentence)
+    if not requests:
+        return [],[sentence]
+    for kind,phrase in requests:
+        family="tray" if "tray" in phrase and not re.search(r"hole|bore|pocket",phrase) else (
+            "hex_pocket" if "pocket" in phrase or "recess" in phrase else "hole_vertical" if re.search(r"hole|bore",phrase) else None)
+        washer_on=(kind=="washer" and "bolt" in phrase and re.search(r"on|over|around|onto|shank",phrase) and family is None)
+        through_washer=kind=="bolt" and "washer" in phrase and "through" in phrase
+        if through_washer and family is None:
+            family="hole_vertical"
+        if family is None and not washer_on:
+            missing.append(phrase)
+            continue
+        candidates=[p for p in parts if p["kind"]==kind and p["id"] not in used]
+        if not candidates:
+            missing.append(phrase)
+            continue
+        def size(p):
+            s=p["dimensions"]
+            return s.get("length",s.get("across_flats",s.get("outer_diameter",0)))
+        def rank(p):
+            peer_sizes=[size(q) for q in candidates]
+            metric=0.
+            if re.search(r"small|short|little",phrase):metric += 2. if size(p)==min(peer_sizes) else 0.
+            if re.search(r"larg|long|big",phrase):metric += 2. if size(p)==max(peer_sizes) else 0.
+            if re.search(r"near|clos",phrase):
+                origin=seats["tray"]["centre_base"][:2] if "tray" in phrase else [0,0]
+                d=[np.linalg.norm(q["pos"][:2]-origin) for q in candidates]
+                metric+=2. if np.linalg.norm(p["pos"][:2]-origin)<=min(d)+.002 else 0.
+            shifts=[disappeared(p,current_cameras[i],current_masks[i],goal_masks[i]) for i in (1,2)]
+            visible=[x for x in shifts if x is not None]
+            return metric+max(visible,default=0.)+.15*p["score"]
+        part=max(candidates,key=rank)
+        item=dict(part=part["id"],seat=None,on=None,pose=None,clause=phrase)
+        if washer_on:
+            supports=[p for p in parts if p["kind"]=="bolt" and p["rot"][2,0]<-.7]
+            if len(supports)!=1:
+                missing.append(phrase)
+                continue
+            item["on"]=supports[0]["id"]
+        else:
+            search=[s for s in seats.values() if s["kind"]==family]
+            if not search:
+                missing.append(phrase)
+                continue
+            def seat_score(s):
+                if family=="tray":return 1.
+                bonus=0.
+                if kind in ("nut","bolt"):
+                    ms=re.search(r"_m(\d+)",part["catalogue"])
+                    if ms and s.get("intended_size")=="m"+ms.group(1):bonus=1.1
+                return bonus+goal_evidence(part,s,goal_masks,goal_cameras)
+            picked=max(search,key=seat_score)
+            item["seat"]=picked["id"]
+            if kind=="bolt" and family=="tray" and re.search(r"stand|upright|on its head",phrase):
+                item["pose"]="standing"
+            if kind=="bolt" and family=="hole_vertical" and "washer" in phrase:
+                washers=[p for p in parts if p["kind"]=="washer"]
+                assigned=[g["part"] for g in plan if g["seat"]==item["seat"] and any(w["id"]==g["part"] for w in washers)]
+                if len(assigned)==1:item["on"]=assigned[0]
+                elif len(washers)==1:item["on"]=washers[0]["id"]
+                else:
+                    missing.append(phrase)
+                    continue
+        used.add(part["id"])
+        plan.append(item)
+    # A bolt passing through a washer requires the washer seated over the same bore.
+    for goal in list(plan):
+        if not goal["seat"] or not goal["on"]:
+            continue
+        support=next((g for g in plan if g["part"]==goal["on"]),None)
+        if support is None:
+            support=dict(part=goal["on"],seat=goal["seat"],on=None,pose=None,clause=goal["clause"])
+            plan.insert(plan.index(goal),support)
+        elif support["seat"]!=goal["seat"]:
+            missing.append(goal["clause"])
+        elif plan.index(support)>plan.index(goal):
+            plan.remove(support)
+            plan.insert(plan.index(goal),support)
+    return plan,missing
