@@ -58,8 +58,10 @@ def hand_spheres(command):
         for dz in (-0.022, 0.0, 0.022):
             pts.append([0.0, side * half, reach + dz, 1.0])
             radii.append(0.0145)
-        pts.append([0.0, side * (half + 0.012), reach - 0.055, 1.0])     # the link behind the pad
-        radii.append(0.02)
+        pts.append([0.0, side * (half + 0.016), reach - 0.02, 1.0])      # the link that carries the pad, behind it
+        radii.append(0.022)
+        pts.append([0.0, side * (half + 0.016), reach - 0.06, 1.0])
+        radii.append(0.024)
         pts.append([0.0, side * 0.055, 0.015, 1.0])                      # the knuckle beside the palm
         radii.append(0.025)
     return np.array(pts), np.array(radii)

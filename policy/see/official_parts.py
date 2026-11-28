@@ -1,5 +1,6 @@
 """Fit the public fastener geometries to RGB component silhouettes in calibrated cameras."""
 import json
+from time import perf_counter
 import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -257,12 +258,13 @@ def refine_flat_washer(part, spec, image, camera, table):
     return part|dict(pos=np.r_[centre[:2]+offset,table+spec["thickness"]/2],rot=np.eye(3))
 
 
-def estimate_parts(masks,cameras,fixture,catalogue,refine=False,lists=None):
+def estimate_parts(masks,cameras,fixture,catalogue,refine=False,lists=None,deadline=float("inf")):
     if lists is None:lists=component_lists(masks,cameras,fixture)
     proposals=[]
     # Wrist and high-side anchors provide a useful support-plane intersection.
     for j in (0,2):
         for item in lists[j]:
+            if perf_counter()>=deadline:break
             if item["area"]<12 or item["span"]>155:continue
             for k,kind in enumerate(KINDS):
                 if item["vote"][k]<.10:continue
@@ -284,22 +286,33 @@ def estimate_parts(masks,cameras,fixture,catalogue,refine=False,lists=None):
             uv=view_pixels(cameras[j],points@q["rot"].T+q["pos"])
             if pair_iou(uv,sections,obs)>.50:return True
         return False
+    def classification_score(p):
+        votes=[lists[j][i]["vote"][KINDS.index(p["kind"])] for j,i in enumerate(p["refs"]) if i>=0]
+        return p["score"] + .22*np.mean(votes)
     selected=[]
-    for p in sorted(proposals,key=lambda v:-v["score"]):
+    for p in sorted(proposals,key=classification_score,reverse=True):
         if duplicate_fragment(p):continue
-        if any(any(a>=0 and a==b for a,b in zip(p["refs"],s["refs"])) or
-               np.linalg.norm(p["pos"]-s["pos"])<.018 for s in selected):
+        if any(np.linalg.norm(p["pos"]-s["pos"])<.018 for s in selected):
             continue
-        selected.append(refine_part(p,lists,cameras,catalogue.specs[p["catalogue"]],fixture.table) if refine else p)
+        shared=[any(i>=0 and i==s["refs"][j] for s in selected) for j,i in enumerate(p["refs"])]
+        if any(shared):
+            # Two objects may merge in one camera. Require two independent contours
+            # in the other cameras before retaining the second instance.
+            refs=tuple(-1 if used else i for used,i in zip(shared,p["refs"]))
+            if sum(i>=0 for i in refs)<2:continue
+            p=p|dict(refs=refs,views=sum(i>=0 for i in refs))
+        selected.append(refine_part(p,lists,cameras,catalogue.specs[p["catalogue"]],fixture.table)
+                        if refine and perf_counter()<deadline else p)
     return selected
 
 
-def nut_alternatives(masks,cameras,fixture,catalogue):
+def nut_alternatives(masks,cameras,fixture,catalogue,deadline=float("inf")):
     """Revisit side-view components with ambiguous forest votes when a requested nut is missing."""
     lists=component_lists(masks,cameras,fixture)
     choices=[]
     for j in (2,1,0):
         for item in lists[j]:
+            if perf_counter()>=deadline:break
             if not (15<=item["area"] and item["span"]<100 and item["vote"][1]>.035):continue
             p=fit_anchor(j,item,"nut",lists,cameras,catalogue.bank["nut"],fixture.table)
             if p and p["overlap"]>.50 and p["score"]>.23:

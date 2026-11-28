@@ -28,7 +28,11 @@ def seat_packets(fixture,pose):
 
 def clauses(sentence):
     text=sentence.lower().replace("-"," ")
-    chunks=re.split(r"\b(?:and then|then|and|afterwards)\b",text)
+    prefix=re.match(r"\s*(before|after)\s+([^,]+),\s*(.+)",text)
+    if prefix:
+        first,second=prefix.group(2,3)
+        text=" then ".join((second,first) if prefix[1]=="before" else (first,second))
+    chunks=re.split(r"[.;]|\b(?:and then|then|and|afterwards)\b",text)
     result=[]
     for chunk in chunks:
         found=re.search(r"\b(bolt|nut|washer)s?\b",chunk)
@@ -39,7 +43,7 @@ def clauses(sentence):
     if len(result)>1:
         # A common destination can follow a coordinated noun phrase.
         for i in range(len(result)-1):
-            if not re.search(r"tray|pocket|hole|bore|shank",result[i][1]):
+            if not re.search(r"tray|pocket|hole|bore|shank|(?:over|on|onto|around)\s+(?:the\s+)?(?:\w+\s+){0,3}bolt\b",result[i][1]):
                 rest=re.search(r"\b(?:in|into|to|on)\b.*",result[i+1][1])
                 if rest:result[i][1]+=" "+rest.group()
     return result
@@ -83,11 +87,11 @@ def goal_evidence(part,seat,goal_masks,goal_cameras):
 
 
 def described_size(phrase, noun):
-    match=re.search(r"\b(small\w*|short\w*|little|medium|middle|mid[- ]sized|larg\w*|long\w*|big\w*)\s+(?:(?:hex|vertical|matching)\s+)?(?:"+noun+r")\b",phrase)
+    match=re.search(r"\b(small\w*|short\w*|thin\w*|tiniest|little|medium|middle|mid[- ]sized|larg\w*|long\w*|big\w*|wide\w*)\s+(?:(?:hex|vertical|matching|standing)\s+)?(?:"+noun+r")\b",phrase)
     if not match:
         return None
     adjective=match.group(1)
-    if adjective.startswith(("small","short","little")):return "small"
+    if adjective.startswith(("small","short","little","thin","tiniest")):return "small"
     if adjective.startswith(("medium","middle","mid")):return "middle"
     return "large"
 
@@ -116,45 +120,71 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
     used=set()
     missing=[]
     requests=clauses(sentence)
-    if not requests:
-        return [],[sentence]
+    if not requests and re.search(r"\b(?:part|object|piece|fastener)\b",sentence.lower()):
+        requests=[(None,sentence.lower())]
+    if not requests:return [],[sentence]
+    expanded=[]
     for kind,phrase in requests:
+        count=1
+        if kind and re.search(r"\b(both|each|every|all)\s+(?:the\s+)?(?:three\s+)?"+kind+r"s?\b",phrase):
+            count=2 if re.search(r"\bboth\b",phrase) else max(1,sum(p["kind"]==kind for p in parts))
+        expanded.extend([(kind,phrase)]*count)
+    for kind,phrase in expanded:
         family="tray" if "tray" in phrase and not re.search(r"hole|bore|pocket",phrase) else (
             "hex_pocket" if "pocket" in phrase or "recess" in phrase else "hole_vertical" if re.search(r"hole|bore",phrase) else None)
         washer_on=(kind=="washer" and "bolt" in phrase and re.search(r"on|over|around|onto|shank",phrase) and family is None)
         through_washer=kind=="bolt" and "washer" in phrase and "through" in phrase
         if through_washer and family is None:
             family="hole_vertical"
-        if family is None and not washer_on:
-            missing.append(phrase)
-            continue
-        candidates=[p for p in parts if p["kind"]==kind and p["id"] not in used]
+        candidates=[p for p in parts if (kind is None or p["kind"]==kind) and p["id"] not in used]
         if not candidates:
             missing.append(phrase)
             continue
         def size(p):
             s=p["dimensions"]
             return s.get("length",s.get("across_flats",s.get("outer_diameter",0)))
+        movement={}
+        for p in candidates:
+            shifts=[disappeared(p,current_cameras[i],current_masks[i],goal_masks[i])
+                    for i in (1,2) if p["refs"][i]>=0]
+            visible=[x for x in shifts if x is not None]
+            movement[p["id"]]=np.mean(visible) if visible else 0.
         def rank(p):
             peer_sizes=[size(q) for q in candidates]
             metric=0.
-            named=re.search(r"\bm(\d+)(?:x\d+)?\s+"+kind+r"\b|\b"+kind+r"\s+m(\d+)\b",phrase)
+            noun=p["kind"]
+            named=re.search(r"\b(?:m(\d+)(?:x\d+)?|(\d+)\s*mm)\s+"+noun+r"\b|\b"+noun+r"\s+m(\d+)\b",phrase)
             if named:
                 thread=next(x for x in named.groups() if x)
                 if re.search(r"_m"+thread+r"(?:x|$)",p["catalogue"]):metric+=3.
-            source_size=described_size(phrase,kind)
+            source_size=described_size(phrase,noun)
             if source_size and size(p)==ordered_size(peer_sizes,source_size):metric+=2.
-            if re.search(r"near|clos",phrase):
-                origin=seats["tray"]["centre_base"][:2] if re.search(r"(?:near\w*|clos\w*)\s+(?:to\s+)?(?:the\s+)?tray",phrase) else [0,0]
+            location=re.search(noun+r"\s+(?:that is\s+)?(near\w*|clos\w*|far\w*|furth\w*)\s+(?:(?:from|to)\s+)?(?:the\s+)?(tray|robot)",phrase)
+            if location:
+                origin=seats["tray"]["centre_base"][:2] if location[2]=="tray" else [0,0]
                 d=[np.linalg.norm(q["pos"][:2]-origin) for q in candidates]
-                metric+=2. if np.linalg.norm(p["pos"][:2]-origin)<=min(d)+.002 else 0.
-            shifts=[disappeared(p,current_cameras[i],current_masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
-            visible=[x for x in shifts if x is not None]
-            return metric+(np.mean(visible) if visible else 0.)+.65*p["score"]+.15*min(2,p["views"]-1)
+                extreme=max(d) if location[1].startswith(("far","furth")) else min(d)
+                metric+=2. if abs(np.linalg.norm(p["pos"][:2]-origin)-extreme)<.002 else 0.
+            # A missing or spurious peer makes relative-size ranks ambiguous.
+            # A clear disappearance at the source can resolve that ambiguity.
+            return metric+2.5*movement[p["id"]]+.65*p["score"]+.15*min(2,p["views"]-1)
         part=max(candidates,key=rank)
+        kind=part["kind"]
+        if family is None and not washer_on:
+            # Require a visible destination when the sentence leaves it unspecified.
+            evidence=sorted(((goal_evidence(part,s,goal_masks,goal_cameras),s["kind"]) for s in seats.values()
+                             if fits(part,s)),reverse=True)
+            if not evidence or evidence[0][0]<.25:
+                missing.append(phrase)
+                continue
+            family=evidence[0][1]
         item=dict(part=part["id"],seat=None,on=None,pose=None,clause=phrase)
         if washer_on:
             supports=[p for p in parts if p["kind"]=="bolt" and p["rot"][2,0]<-.7]
+            adjective=described_size(phrase,"bolt")
+            if supports and adjective:
+                wanted=ordered_size([size(p) for p in supports],adjective)
+                supports=[p for p in supports if size(p)==wanted]
             if len(supports)!=1:
                 missing.append(phrase)
                 continue
@@ -170,6 +200,11 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
                 elif adjective and search:
                     wanted=ordered_size([s[dimension] for s in search],adjective)
                     search=[s for s in search if s[dimension]==wanted]
+                elif through_washer and re.search(r"\b(?:that|same) (?:hole|bore)\b",phrase):
+                    washer_ids={p["id"] for p in parts if p["kind"]=="washer"}
+                    antecedents={g["seat"] for g in plan if g["part"] in washer_ids and g["seat"]}
+                    if len(antecedents)==1:
+                        search=[s for s in search if s["id"] in antecedents]
                 search=[s for s in search if fits(part,s)]
             if not search:
                 missing.append(phrase)

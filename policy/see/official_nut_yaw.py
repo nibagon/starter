@@ -108,6 +108,24 @@ def observe_flat_nut(image, proprio, expected_centre, catalogue_id, table_z=-.18
         mid=ends.mean(axis=1)-xy
         v=ends[:,1]-ends[:,0]
         length=np.linalg.norm(v,axis=1)
+        # Re-estimate orientation from lines on the known top-plane apothem.
+        # Wood grain beside a flat can have comparable length and contrast.
+        direction=v/np.maximum(length[:,None],1e-9)
+        normal=np.c_[-direction[:,1],direction[:,0]]
+        radial=np.sum(mid*normal,axis=1)
+        normal*=np.sign(radial)[:,None]
+        along=np.abs(np.sum(mid*direction,axis=1))
+        use=(length>.12*width)&(length<.76*width)&(np.abs(abs(radial)-width/2)<.002)&(along+length*.36<.36*width)
+        if use.sum()>=3:
+            angles=np.arctan2(normal[use,1],normal[use,0])
+            weights=length[use]**1.5
+            agreement=np.cos(6*(angles[:,None]-angles))
+            best=np.argmax(np.maximum(0.,(agreement-.8)/.2)@weights)
+            group=agreement[best]>.91
+            faces=np.rint((angles[group]-angles[best])/(np.pi/3)).astype(int)%6
+            if len(set(faces))>=3:
+                phase=np.sum(weights[group]*np.exp(6j*angles[group]))
+                yaw=float(np.degrees(np.angle(phase))/6%60)
         phase=np.deg2rad(yaw)+np.arange(6)*np.pi/3
         normals=np.c_[np.cos(phase),np.sin(phase)]
         which=np.argmax(mid@normals.T,axis=1)

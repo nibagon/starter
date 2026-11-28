@@ -30,16 +30,31 @@ def weights_dir() -> Path:
     return Path(os.environ.get("RC_WEIGHTS_DIR") or "/weights")
 
 
+SEAT_SECOND_LOOK = os.environ.get("RC_SEAT_LOOK", "1") != "0"     # switches for measuring what each second look is worth
+NUT_SECOND_LOOK = os.environ.get("RC_NUT_LOOK", "0") != "0"      # off: 96 paired runs, it costs more steps than the precision it buys
+
+
 def hold(gripper: float = 1.0) -> dict[str, Any]:
     return {"type": "joint_delta", "values": [0.0] * 6, "gripper": float(gripper)}
+
+
+IDLE_CHUNK = os.environ.get("RC_IDLE_CHUNK", "1") != "0"
+
+
+def rest(gripper: float = 1.0) -> dict[str, Any]:
+    """Nothing left to do in this repetition: sixteen held steps in one answer, so that the rest of the repetition
+    takes a sixteenth of the calls (a call failed in transit twice during long idle stretches)."""
+    if not IDLE_CHUNK:
+        return hold(gripper)
+    return {"type": "action_chunk", "actions": [hold(gripper) for _ in range(16)]}
 
 
 class World:
     """What the controller asks about the scene: the step-0 perception packet, plus a second look at a flat nut's
     angle from the wrist camera when the hand is above it (the first look can be off by a whole flat)."""
 
-    def __init__(self, base, nut_yaw):
-        self.base, self.nut_yaw = base, nut_yaw
+    def __init__(self, base, nut_yaw, seat_look=None, edge_look=None):
+        self.base, self.nut_yaw, self.seat_look, self.edge_look = base, nut_yaw, seat_look, edge_look
         self.step_index = 0
 
     def step(self):
@@ -57,14 +72,45 @@ class World:
     def seat(self, seat_id):
         return self.base.seat(seat_id)
 
+    def refine_seat(self, seat_id, obs):
+        """The seat's centre (x, y in the base frame) from the wrist camera where the hand stands above it, or None."""
+        raw = obs.get("raw")
+        if raw is None or self.seat_look is None or not SEAT_SECOND_LOOK:
+            return None
+        try:
+            centre, agreement = self.seat_look(raw["images"]["wrist"], raw["proprio"], seat_id, self.base.packet["seats"])
+        except Exception as exc:  # a failed look must not cost the job
+            print(f"[rc] seat look failed: {type(exc).__name__}: {exc}", flush=True)
+            return None
+        if centre is None:
+            return None
+        return np.asarray(centre, float)[:2]
+
     def wants_second_look(self, part, seat):
-        return part["shape"] == "nut" and abs(part["T"][2, 2]) > 0.8 and seat["kind"] == "hex_pocket"
+        if not NUT_SECOND_LOOK or part["shape"] != "nut" or seat["kind"] != "hex_pocket":
+            return False
+        return abs(part["T"][2, 2]) > 0.8 or (abs(part["T"][2, 2]) < 0.45 and self.edge_look is not None)
 
     def refine(self, name, part, seat, obs):
         raw = obs.get("raw")
         if raw is None:
             return None
         T = np.array(part["T"], float)
+        if abs(T[2, 2]) < 0.45:                                 # standing on edge: its own look
+            try:
+                T_new, agreement = self.edge_look(raw["images"]["wrist"], raw["proprio"], T, part["catalogue"])
+            except Exception as exc:
+                print(f"[rc] second look failed: {type(exc).__name__}: {exc}", flush=True)
+                return None
+            if T_new is None:
+                print(f"[rc] second look at {name} (on edge): nothing usable", flush=True)
+                return None
+            T_new = np.asarray(T_new, float)
+            moved = float(np.linalg.norm(T_new[:3, 3] - T[:3, 3]))
+            if moved > 0.02:
+                return None
+            print(f"[rc] second look at {name} (on edge): centre moved {moved * 1000:.1f} mm (agreement {agreement:.2f})", flush=True)
+            return {**part, "T": T_new}
         try:
             centre, degrees, confidence = self.nut_yaw(raw["images"]["wrist"], raw["proprio"], T[:3, 3], part["catalogue"])
         except Exception as exc:  # a failed second look must not cost the job
@@ -96,6 +142,18 @@ class RCPolicy(Policy):
         from .see.official_perception import ControllerWorld, OfficialPerception
 
         self.nut_yaw = observe_flat_nut
+        try:
+            from .see.official_seat import observe_seat
+            self.seat_look = observe_seat
+        except Exception as exc:  # the seat look is an extra: the policy runs without it
+            print(f"[rc] seat look unavailable: {type(exc).__name__}: {exc}", flush=True)
+            self.seat_look = None
+        try:
+            from .see.official_edge_nut import observe_edge_nut
+            self.edge_look = observe_edge_nut
+        except Exception as exc:
+            print(f"[rc] on-edge nut look unavailable: {type(exc).__name__}: {exc}", flush=True)
+            self.edge_look = None
 
         self.kin, self.motion, self.skills = kin, motion, skills
         self.ControllerWorld = ControllerWorld
@@ -111,7 +169,7 @@ class RCPolicy(Policy):
         self.arm = self.motion.Arm()
         self.skill, self.status, self.last_grip = None, "", 1.0
         packet = self.vision.observe(obs)
-        world = World(self.ControllerWorld(packet), self.nut_yaw)
+        world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
         self.world = world
         goals = packet.get("goals", [])
         # one job per goal, in the order perception read from the instruction: a part into a seat, optionally "on"
@@ -144,7 +202,7 @@ class RCPolicy(Policy):
                     print(f"[rc] routine ended at step {obs.get('step')}: {stop.value}", flush=True)
                     self.skill = None
             if self.skill is None:
-                return hold(self.last_grip)
+                return rest(self.last_grip)
             values, grip = self.action
             self.last_grip = float(grip)
             return {"type": "joint_delta", "values": [float(v) for v in values], "gripper": float(grip)}
