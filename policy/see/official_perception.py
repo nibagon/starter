@@ -87,7 +87,7 @@ class OfficialPerception:
                         seconds=perf_counter()-start)
 
     def _fit_nut(self,p,cameras,edges,lists):
-        mode=set(os.environ.get("RC_FIT","").split("+"))
+        mode=set(os.environ.get("RC_FIT","both").split("+"))
         table=self.fixture.table
         if not mode&{"both","sizes"}:
             return fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,table,lists)
