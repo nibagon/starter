@@ -31,7 +31,9 @@ def weights_dir() -> Path:
 
 
 SEAT_SECOND_LOOK = os.environ.get("RC_SEAT_LOOK", "1") != "0"     # switches for measuring what each second look is worth
-NUT_SECOND_LOOK = os.environ.get("RC_NUT_LOOK", "0") != "0"      # off: 96 paired runs, it costs more steps than the precision it buys
+# the look at a flat nut before it is picked: "rule" (measured on paired runs: it pays for an M30 or M36 nut going into
+# the pocket of its own size, and costs points for an M24 nut or a larger pocket), "1" every flat nut, "0" never
+NUT_SECOND_LOOK = os.environ.get("RC_NUT_LOOK", "rule")
 
 
 def hold(gripper: float = 1.0) -> dict[str, Any]:
@@ -55,7 +57,7 @@ class World:
 
     def __init__(self, base, nut_yaw, seat_look=None, edge_look=None):
         self.base, self.nut_yaw, self.seat_look, self.edge_look = base, nut_yaw, seat_look, edge_look
-        self.moved, self.again, self.packet = {}, None, None
+        self.moved, self.again, self.packet, self.rebuild = {}, None, None, None
         self.step_index = 0
 
     def step(self):
@@ -69,7 +71,7 @@ class World:
 
     def part(self, name):
         part = self.base.part(name)
-        return {**part, "T": self.moved[name]} if name in self.moved else part
+        return {**part, "T": self.moved[name], "loose": True} if name in self.moved else part
 
     def set_pose(self, name, T):
         """A part has been put somewhere else on purpose: this is where it should now be."""
@@ -90,11 +92,28 @@ class World:
         except Exception as exc:
             print(f"[rc] looking again failed: {type(exc).__name__}: {exc}", flush=True)
             return None
-        names = []
-        for item in found or []:
-            if item.get("on_table") and item.get("T_base_part") is not None:
+        names, parts = [], list(self.packet.get("parts", []))
+        for item in found or []:                             # a part clearly back on the table: its fresh description replaces the old one
+            fresh = item.get("packet_part")
+            if not item.get("on_table") or item.get("T_base_part") is None:
+                continue
+            for i, old in enumerate(parts):
+                if fresh is not None and old.get("id") == item.get("id"):
+                    parts[i] = {**fresh, "id": old.get("id")}
+            self.moved.pop(item["id"], None)
+            if fresh is None:
                 self.moved[item["id"]] = np.array(item["T_base_part"], float)
-                names.append(item["id"])
+            names.append(item["id"])
+        if names and self.rebuild is not None:
+            try:
+                packet = {**self.packet, "parts": parts}
+                self.base, self.packet = self.rebuild(packet), packet
+            except Exception as exc:
+                print(f"[rc] looking again: could not take the fresh description ({type(exc).__name__}: {exc})", flush=True)
+                for item in found or []:
+                    if item.get("id") in names and item.get("T_base_part") is not None:
+                        self.moved[item["id"]] = np.array(item["T_base_part"], float)
+        print(f"[rc] looked again: on the table {names}", flush=True)
         return names
 
     def seat(self, seat_id):
@@ -115,9 +134,13 @@ class World:
         return np.asarray(centre, float)[:2]
 
     def wants_second_look(self, part, seat):
-        if not NUT_SECOND_LOOK or part["shape"] != "nut" or seat["kind"] != "hex_pocket":
+        if NUT_SECOND_LOOK == "0" or part["shape"] != "nut" or seat["kind"] != "hex_pocket":
             return False
-        return abs(part["T"][2, 2]) > 0.8 or (abs(part["T"][2, 2]) < 0.45 and self.edge_look is not None)
+        flat = abs(part["T"][2, 2]) > 0.8
+        if NUT_SECOND_LOOK == "rule":
+            own = float(seat.get("across_flats") or 0.0) - float(part.get("across_flats") or 0.0) < 0.008
+            return flat and own and part.get("catalogue") in ("nut_m30", "nut_m36")
+        return flat
 
     def refine(self, name, part, seat, obs):
         raw = obs.get("raw")
@@ -198,7 +221,7 @@ class RCPolicy(Policy):
         self.skill, self.status, self.last_grip = None, "", 1.0
         packet = self.vision.observe(obs)
         world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
-        world.again, world.packet = getattr(self.vision, "locate_again", None), packet
+        world.again, world.packet, world.rebuild = getattr(self.vision, "locate_again", None), packet, self.ControllerWorld
         self.world = world
         goals = packet.get("goals", [])
         # one job per goal, in the order perception read from the instruction: a part into a seat, optionally "on"

@@ -30,6 +30,12 @@ PAD_HALF_LEN = float(_K["pad_box_half_xyz_m"][1])   # along the approach
 PAD_HALF_WIDTH = float(_K["pad_box_half_xyz_m"][0])  # across (palm x)
 MAX_STEP = 0.05
 
+# The real arm's safety configuration (the simulator ends the repetition on the first step outside it):
+SAFE_X, SAFE_Y, SAFE_Z_MIN = (-0.50, 0.95), (-0.60, 0.45), -0.20     # box on every joint origin, base frame, metres
+J1_RANGE = (float(HOME_Q[0]) - 1.5707963, float(HOME_Q[0]) + 1.5707963)
+J3_RANGE = (-2.7925268, -0.5235988)                                   # -160 .. -30 degrees
+FLANGE_STOP = 0.6                                                     # m/s at wrist 3's origin
+
 
 def _rot(axis, angle):
     x, y, z = axis
@@ -50,6 +56,25 @@ def frames(q):
         T = T @ R
         out.append(T)
     return out
+
+
+def flange(q):
+    """The flange's position (wrist 3's origin, the point the tool speed limit applies to) in the base frame."""
+    return frames(q)[-1][:3, 3]
+
+
+def safety_margin(q):
+    """How far a pose is inside the real arm's safety limits (metres; negative: outside) and which limit is nearest.
+    Joint ranges count as 0.3 m per radian."""
+    pts = np.array([f[:3, 3] for f in frames(q)])
+    best = (float(pts[:, 2].min()) - SAFE_Z_MIN, "safety box, bottom")
+    for value, name in ((float(pts[:, 0].min()) - SAFE_X[0], "safety box, back"), (SAFE_X[1] - float(pts[:, 0].max()), "safety box, front"),
+                        (float(pts[:, 1].min()) - SAFE_Y[0], "safety box, right"), (SAFE_Y[1] - float(pts[:, 1].max()), "safety box, left"),
+                        (0.3 * min(float(q[0]) - J1_RANGE[0], J1_RANGE[1] - float(q[0])), "shoulder pan range"),
+                        (0.3 * min(float(q[2]) - J3_RANGE[0], J3_RANGE[1] - float(q[2])), "elbow range")):
+        if value < best[0]:
+            best = (value, name)
+    return best
 
 
 def palm(q):

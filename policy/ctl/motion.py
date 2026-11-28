@@ -16,8 +16,17 @@ from . import kin
 
 A = 1.0 - 0.95 ** 10
 MAX = kin.MAX_STEP
+import os
+
 TCP_LIMIT = 1.5 * 0.92   # m/s, our own margin under the simulator's 1.5
 DT = 0.05
+# The flange must never exceed 0.6 m/s (a protective stop ends the repetition). Inside one 50 ms step the commanded
+# position moves fastest in its first 5 ms, about 1.25 times the step's average: measured on the new simulator, the
+# real peak is between 1.0 and 1.2 times the target's flange speed (0.57 m/s once at a cap of 0.50). The target's
+# flange speed is held to this.
+FLANGE_LIMIT = float(os.environ.get("RC_FLANGE_SPEED", "0.44"))
+BOX_KEEP = 0.012         # m (0.3 m per rad for the two joint ranges): a step that would go nearer a limit than this is not taken
+RANGE_MARGIN = 0.05      # rad kept from the ends of the shoulder pan and elbow ranges
 
 
 def _stop_distance(u):
@@ -76,11 +85,24 @@ class Arm:
     def _apply(self, dq):
         dq = np.clip(np.asarray(dq, float), -MAX, MAX)
         new = np.clip(self.target + dq, kin.Q_LOW, kin.Q_HIGH)
+        new[0] = min(max(new[0], kin.J1_RANGE[0] + RANGE_MARGIN), kin.J1_RANGE[1] - RANGE_MARGIN)
+        new[2] = min(max(new[2], kin.J3_RANGE[0] + RANGE_MARGIN), kin.J3_RANGE[1] - RANGE_MARGIN)
         dq = new - self.target
         speed = float(np.linalg.norm(kin.jacobian(new)[:3] @ dq)) / DT
         if speed > TCP_LIMIT:
             dq = dq * (TCP_LIMIT / speed)
             new = self.target + dq
+        here = kin.flange(self.target)
+        for _ in range(3):                                   # the flange's own speed: scale the whole step, direction kept
+            went = float(np.linalg.norm(kin.flange(new) - here)) / DT
+            if went <= FLANGE_LIMIT:
+                break
+            dq = dq * (0.98 * FLANGE_LIMIT / went)
+            new = self.target + dq
+        room = kin.safety_margin(new)[0]
+        if room < BOX_KEEP and room < kin.safety_margin(self.target)[0]:
+            dq = np.zeros(6)                                 # never toward the edge of the safety box or of a joint range
+            new = self.target.copy()
         self.target = new
         self.q_cmd = self.q_cmd + A * (self.target - self.q_cmd)
         return dq
