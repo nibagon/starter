@@ -1,0 +1,214 @@
+"""Reality Check policy: look once, then pick and place by hand-written control.
+
+Step 0 of a repetition: the perception stage (policy/see) reads the six JPEGs, the instruction and the palm pose
+and returns where the fixture and the parts are and which part goes to which seat. From then on the controller
+(policy/ctl) plays a pick-and-place routine, one joint_delta per /act call, using only proprio for feedback.
+
+The only learned part is a YOLO-pose detector trained on rendered simulator scenes (training/); it is in the
+model snapshot (/weights/yolo_pose). No network; ultralytics writes its settings under /scratch.
+"""
+from __future__ import annotations
+
+import os
+import time
+import traceback
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+try:
+    from rc_sdk.policy import Policy
+except ImportError:  # local runs outside the image
+    class Policy:  # type: ignore[no-redef]
+        pass
+
+HERE = Path(__file__).resolve().parent
+
+
+def weights_dir() -> Path:
+    return Path(os.environ.get("RC_WEIGHTS_DIR") or "/weights")
+
+
+SEAT_SECOND_LOOK = os.environ.get("RC_SEAT_LOOK", "1") != "0"     # switches for measuring what each second look is worth
+NUT_SECOND_LOOK = os.environ.get("RC_NUT_LOOK", "0") != "0"      # off: 96 paired runs, it costs more steps than the precision it buys
+
+
+def hold(gripper: float = 1.0) -> dict[str, Any]:
+    return {"type": "joint_delta", "values": [0.0] * 6, "gripper": float(gripper)}
+
+
+IDLE_CHUNK = os.environ.get("RC_IDLE_CHUNK", "1") != "0"
+
+
+def rest(gripper: float = 1.0) -> dict[str, Any]:
+    """Nothing left to do in this repetition: sixteen held steps in one answer, so that the rest of the repetition
+    takes a sixteenth of the calls (a call failed in transit twice during long idle stretches)."""
+    if not IDLE_CHUNK:
+        return hold(gripper)
+    return {"type": "action_chunk", "actions": [hold(gripper) for _ in range(16)]}
+
+
+class World:
+    """What the controller asks about the scene: the step-0 perception packet, plus a second look at a flat nut's
+    angle from the wrist camera when the hand is above it (the first look can be off by a whole flat)."""
+
+    def __init__(self, base, nut_yaw, seat_look=None, edge_look=None):
+        self.base, self.nut_yaw, self.seat_look, self.edge_look = base, nut_yaw, seat_look, edge_look
+        self.step_index = 0
+
+    def step(self):
+        return self.step_index
+
+    def fixture(self):
+        return self.base.fixture()
+
+    def parts(self):
+        return list(self.base.by_id)
+
+    def part(self, name):
+        return self.base.part(name)
+
+    def seat(self, seat_id):
+        return self.base.seat(seat_id)
+
+    def refine_seat(self, seat_id, obs):
+        """The seat's centre (x, y in the base frame) from the wrist camera where the hand stands above it, or None."""
+        raw = obs.get("raw")
+        if raw is None or self.seat_look is None or not SEAT_SECOND_LOOK:
+            return None
+        try:
+            centre, agreement = self.seat_look(raw["images"]["wrist"], raw["proprio"], seat_id, self.base.packet["seats"])
+        except Exception as exc:  # a failed look must not cost the job
+            print(f"[rc] seat look failed: {type(exc).__name__}: {exc}", flush=True)
+            return None
+        if centre is None:
+            return None
+        return np.asarray(centre, float)[:2]
+
+    def wants_second_look(self, part, seat):
+        if not NUT_SECOND_LOOK or part["shape"] != "nut" or seat["kind"] != "hex_pocket":
+            return False
+        return abs(part["T"][2, 2]) > 0.8 or (abs(part["T"][2, 2]) < 0.45 and self.edge_look is not None)
+
+    def refine(self, name, part, seat, obs):
+        raw = obs.get("raw")
+        if raw is None:
+            return None
+        T = np.array(part["T"], float)
+        if abs(T[2, 2]) < 0.45:                                 # standing on edge: its own look
+            try:
+                T_new, agreement = self.edge_look(raw["images"]["wrist"], raw["proprio"], T, part["catalogue"])
+            except Exception as exc:
+                print(f"[rc] second look failed: {type(exc).__name__}: {exc}", flush=True)
+                return None
+            if T_new is None:
+                print(f"[rc] second look at {name} (on edge): nothing usable", flush=True)
+                return None
+            T_new = np.asarray(T_new, float)
+            moved = float(np.linalg.norm(T_new[:3, 3] - T[:3, 3]))
+            if moved > 0.02:
+                return None
+            print(f"[rc] second look at {name} (on edge): centre moved {moved * 1000:.1f} mm (agreement {agreement:.2f})", flush=True)
+            return {**part, "T": T_new}
+        try:
+            centre, degrees, confidence = self.nut_yaw(raw["images"]["wrist"], raw["proprio"], T[:3, 3], part["catalogue"])
+        except Exception as exc:  # a failed second look must not cost the job
+            print(f"[rc] second look failed: {type(exc).__name__}: {exc}", flush=True)
+            return None
+        if confidence <= 0.0:
+            print(f"[rc] second look at {name}: nothing usable", flush=True)
+            return None
+        yaw = np.radians(degrees)
+        before = np.arctan2(T[1, 0], T[0, 0])
+        turn = (yaw - before + np.pi / 6) % (np.pi / 3) - np.pi / 6        # the same flats, by the nearest sixth of a turn
+        c, s_ = np.cos(turn), np.sin(turn)
+        T[:3, :3] = np.array([[c, -s_, 0.0], [s_, c, 0.0], [0.0, 0.0, 1.0]]) @ T[:3, :3]
+        moved = 0.0
+        if centre is not None and np.all(np.isfinite(centre)):
+            centre = np.asarray(centre, float)
+            moved = float(np.linalg.norm(centre[:2] - T[:2, 3]))
+            if moved < 0.02:                                   # a correction of more than 2 cm is a different object: keep the first look
+                T[:2, 3] = centre[:2]
+        print(f"[rc] second look at {name}: flats turned by {np.degrees(turn):+.1f} deg, centre moved {moved * 1000:.1f} mm "
+              f"(confidence {confidence:.2f})", flush=True)
+        return {**part, "T": T}
+
+
+class RCPolicy(Policy):
+    def load(self) -> None:
+        from .ctl import kin, motion, skills  # noqa: F401  (imports numpy only)
+        from .see.official_nut_yaw import observe_flat_nut
+        from .see.official_perception import ControllerWorld
+        from .see.yolo_perception import YoloPerception
+
+        self.nut_yaw = observe_flat_nut
+        try:
+            from .see.official_seat import observe_seat
+            self.seat_look = observe_seat
+        except Exception as exc:  # the seat look is an extra: the policy runs without it
+            print(f"[rc] seat look unavailable: {type(exc).__name__}: {exc}", flush=True)
+            self.seat_look = None
+        try:
+            from .see.official_edge_nut import observe_edge_nut
+            self.edge_look = observe_edge_nut
+        except Exception as exc:
+            print(f"[rc] on-edge nut look unavailable: {type(exc).__name__}: {exc}", flush=True)
+            self.edge_look = None
+
+        self.kin, self.motion, self.skills = kin, motion, skills
+        self.ControllerWorld = ControllerWorld
+        self.vision = YoloPerception(HERE / "assets", weights_dir() / "yolo_pose")
+        self.episode: Any = None
+        self.skill = None
+        self.last_grip = 1.0
+        print(f"[rc] loaded: perception weights from {weights_dir() / 'yolo_pose'}", flush=True)
+
+    # ------------------------------------------------------------------ one repetition
+    def _start(self, obs: dict[str, Any]) -> None:
+        t0 = time.perf_counter()
+        self.arm = self.motion.Arm()
+        self.skill, self.status, self.last_grip = None, "", 1.0
+        packet = self.vision.observe(obs)
+        world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
+        self.world = world
+        goals = packet.get("goals", [])
+        # one job per goal, in the order perception read from the instruction: a part into a seat, optionally "on"
+        # another part (a bolt through a washer, a washer over a standing bolt) or in a required pose (standing)
+        jobs = [{"part": g["part"], "seat": g.get("seat") or "", "on": g.get("on") or "", "pose": g.get("pose") or ""}
+                for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]
+        print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}", flush=True)
+        print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; "
+              f"jobs {[(j['part'], j['seat'] or 'on ' + j['on'], j['pose']) for j in jobs]}; "
+              f"unresolved {packet.get('unresolved')}; perception {time.perf_counter() - t0:.2f} s", flush=True)
+        if jobs:
+            self.skill = self.skills.run_jobs(self.arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True))
+            self.action = next(self.skill)
+
+    def act(self, obs: dict[str, Any]) -> dict[str, Any]:
+        try:
+            if obs.get("episode_id") != self.episode or int(obs.get("step", 0)) == 0:
+                self.episode = obs.get("episode_id")
+                self._start(obs)
+                if self.skill is None:
+                    return hold()
+            elif self.skill is not None:
+                self.world.step_index = int(obs.get("step", 0))
+                p = obs["proprio"]
+                proprio = {"joint_pos": np.asarray(p["joint_pos"], float), "joint_vel": np.asarray(p["joint_vel"], float),
+                           "gripper": float(p["gripper"]), "raw": obs}
+                try:
+                    self.action = self.skill.send(proprio)
+                except StopIteration as stop:
+                    print(f"[rc] routine ended at step {obs.get('step')}: {stop.value}", flush=True)
+                    self.skill = None
+            if self.skill is None:
+                return rest(self.last_grip)
+            values, grip = self.action
+            self.last_grip = float(grip)
+            return {"type": "joint_delta", "values": [float(v) for v in values], "gripper": float(grip)}
+        except Exception as exc:  # never crash a repetition: hold still and say why
+            print(f"[rc] act failed at step {obs.get('step')}: {type(exc).__name__}: {exc}", flush=True)
+            traceback.print_exc()
+            self.skill = None
+            return hold(self.last_grip)

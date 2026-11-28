@@ -1,0 +1,198 @@
+"""Step-zero, observation-only competition perception for the public MuJoCo cell."""
+import base64
+import hashlib
+import json
+from pathlib import Path
+from time import perf_counter
+
+import cv2
+import numpy as np
+
+from .official_fixture import Camera, Fixture, fit_pose, register_side, rigid, wrist
+from .official_grounding import disappeared, ground, seat_packets
+from .official_masks import PartMasks
+from .official_washer import moved_washer
+from .official_nut_pose import edge_maps, fit_nut
+from .official_nut_yaw import observe_nut_yaw
+from .official_bolt_pose import fit_bolt, refine_standing_tip
+from .official_parts import Catalogue, component_lists, estimate_parts, nut_alternatives, refine_flat_washer, work_roi, yaw_rot
+
+CAMERAS=("wrist","left","right")
+
+
+def decode(value):
+    if isinstance(value,np.ndarray):
+        image=value
+    else:
+        data=value if isinstance(value,bytes) else base64.b64decode(value)
+        image=cv2.imdecode(np.frombuffer(data,np.uint8),cv2.IMREAD_COLOR)
+    if image is None or image.shape!=(360,640,3) or image.dtype!=np.uint8:raise ValueError("Expected a native 640x360 JPEG")
+    return image
+
+
+class OfficialPerception:
+    def verify_held(self,obs,expected_T_base_part,catalogue):
+        """Test a lifted bolt with the step-zero camera calibrations and the loaded pixel classifier."""
+        from .official_held_bolt import verify_held
+        return verify_held(obs,expected_T_base_part,catalogue,masks=self.masks,
+                           side_cameras=getattr(self,"side_cameras",{}))
+
+    def __init__(self,assets,weights):
+        assets,weights=Path(assets),Path(weights)
+        self.fixture=Fixture(assets)
+        self.catalogue=Catalogue(assets)
+        meta=json.loads((weights/"manifest.json").read_text())
+        path=weights/meta.get("file","masks.xml.gz")
+        if path.name not in ("masks.xml","masks.xml.gz") or path.parent!=weights:
+            raise ValueError("Unknown mask model file")
+        if not path.is_file():
+            path=weights/("masks.xml" if path.name.endswith(".gz") else "masks.xml.gz")
+        expected_hash=meta.get("sha256_gz",meta["sha256"]) if path.suffix==".gz" else meta["sha256"]
+        if hashlib.sha256(path.read_bytes()).hexdigest()!=expected_hash:
+            raise ValueError("Part-mask weights do not match their manifest")
+        self.masks=PartMasks(path)
+        setup=json.loads((weights/"goal_camera.json").read_text())
+        self.goal_camera=Camera.with_fovy(np.array(setup["T_base_optical"]),setup["fovy_deg"])
+
+    def observe(self,obs,*,budget_seconds=8.):
+        """Use JPEG bytes/base64 or native BGR arrays. No task id, seed or scorer fields are read."""
+        start=perf_counter()
+        self.side_cameras={}
+        try:
+            packet=self._observe(obs,start,start+budget_seconds)
+            # Reject invalid numeric geometry before it can enter the arm's planners.
+            json.dumps(packet,allow_nan=False)
+            return packet
+        except (ValueError,TypeError,KeyError,IndexError,ArithmeticError,MemoryError,np.linalg.LinAlgError,cv2.error) as exc:
+            self.side_cameras={}
+            return dict(parts=[],goals=[],seats={},unresolved=[f"observation unavailable ({type(exc).__name__})"],
+                        seconds=perf_counter()-start)
+
+    def _observe(self,obs,start,deadline):
+        def exhausted():
+            return dict(parts=[],goals=[],seats={},unresolved=["observation budget exhausted"],
+                        budget_limited=True,seconds=perf_counter()-start)
+        if perf_counter()>=deadline:return exhausted()
+        if not np.all(np.isfinite(obs["proprio"]["ee_pos"])):raise ValueError("Invalid palm position")
+        live=[decode(obs["images"][c]) for c in CAMERAS]
+        goal=[decode(obs["goal"][c]) for c in CAMERAS]
+        camera=wrist(obs["proprio"])
+        fit=fit_pose(self.fixture,[live[0],goal[0]],[camera,self.goal_camera])
+        if fit is None:
+            return dict(parts=[],goals=[],seats={},unresolved=["fixture unavailable"],seconds=perf_counter()-start)
+        pose=fit["pose"]
+        cameras=[camera]
+        for i,n in enumerate(CAMERAS[1:],1):
+            if perf_counter()>=deadline:return exhausted()
+            nominal=self.fixture.cameras[n]
+            estimated=register_side(self.fixture,live[i],nominal,pose)
+            if estimated is not None:
+                self.side_cameras[n]=estimated
+            cameras.append(estimated if estimated is not None else nominal)
+        goal_cameras=[self.goal_camera,*cameras[1:]]
+        if perf_counter()>=deadline:return exhausted()
+        masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
+        goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
+        lists=component_lists(masks,cameras,self.fixture)
+        parts=estimate_parts(masks,cameras,self.fixture,self.catalogue,refine=True,lists=lists,deadline=deadline)
+        requested_nut="nut" in obs["instruction"].lower()
+        if requested_nut or any(p["kind"] in ("nut","bolt") for p in parts):
+            edges=edge_maps(live)
+            parts=[fit_bolt(p,self.catalogue,self.fixture,pose,cameras,edges,lists)
+                   if p["kind"]=="bolt" and perf_counter()<deadline else p for p in parts]
+            parts=[refine_standing_tip(p,self.catalogue.specs[p["catalogue"]],live[0],camera,self.fixture.table)
+                   if p["kind"]=="bolt" else p for p in parts]
+            parts=[fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists)
+                   if p["kind"]=="nut" and perf_counter()<deadline else p for p in parts]
+            def moved_nut(p):
+                evidence=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
+                return max((x for x in evidence if x is not None),default=0.)
+            if requested_nut and not any(p["kind"]=="nut" and moved_nut(p)>=.45 for p in parts):
+                choices=[]
+                for p in nut_alternatives(masks,cameras,self.fixture,self.catalogue,deadline):
+                    if perf_counter()>=deadline:break
+                    if moved_nut(p)<.45:continue
+                    p=fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists,recover=True)
+                    if p["edge_quality"]>.38:choices.append(p)
+                    if len(choices)>=4:break
+                if choices:
+                    nut=max(choices,key=lambda p:p["edge_quality"]+.25*p["score"])
+                    parts=[p for p in parts if np.linalg.norm(p["pos"]-nut["pos"])>=.035 and
+                           sum(i>=0 and i==j for i,j in zip(p["refs"],nut["refs"]))<2]+[nut]
+        if perf_counter()<deadline and "washer" in obs["instruction"].lower() and not any(p["kind"]=="washer" for p in parts):
+            ring=moved_washer(live,goal,cameras,pose,self.fixture.table,self.catalogue)
+            if ring is not None:
+                parts=[p for p in parts if np.linalg.norm(p["pos"]-ring["pos"])>.018]+[ring]
+        parts=[refine_flat_washer(p,self.catalogue.specs[p["catalogue"]],live[0],camera,self.fixture.table)
+               if perf_counter()<deadline else p for p in parts]
+        parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
+        for i,p in enumerate(parts):
+            p["id"]=f'{p["kind"]}_{i}'
+            p["dimensions"]={k:v for k,v in self.catalogue.specs[p["catalogue"]].items() if k in
+                             ("diameter","length","head_height","across_flats","thickness","hole","outer_diameter","size")}
+            if p["kind"]=="washer":
+                p["dimensions"]["hole"]=self.catalogue.specs[p["catalogue"]]["inner_diameter"]
+        seats=seat_packets(self.fixture,pose)
+        plans,missing=ground(obs["instruction"],parts,seats,masks,goal_masks,cameras,goal_cameras)
+        packets=[]
+        for i,p in enumerate(parts):
+            pos,R=p["pos"],p["rot"]
+            axis=R[:,0 if p["kind"]=="bolt" else 2]
+            out={k:p[k] for k in ("id","kind","catalogue","score","views","dimensions")}
+            uncertain=[]
+            if p["views"]<2 or p["overlap"]<.65:uncertain.append("position")
+            if p["kind"]=="bolt" and (p["axis_margin"] is None or p["axis_margin"]<.012):
+                uncertain.append("directed_axis")
+            if p["kind"]=="nut":
+                if abs(R[2,2])>.8:uncertain.append("flat_yaw")
+                else:
+                    uncertain.append("face_normal_sign")
+                    out["support_flat_index"]=1
+                    out["support_flat_normal_base"]=[0.,0.,-1.]
+                    out["support_flat_normal_local"]=(-R[2]).tolist()
+            if p["kind"]=="washer":uncertain.append("yaw_unobservable")
+            out.update(index=i,T_base_part=rigid(R,pos).tolist(),axis_base=axis.tolist(),
+                       confidence=dict(silhouette_iou=p["overlap"],axis_margin=p["axis_margin"]),uncertain=uncertain)
+            if p.get("method")=="source_ring_change":
+                out["confidence"].update(silhouette_iou=None,ring_change=p["score"])
+            if p["kind"]=="bolt":
+                L,H=p["dimensions"]["length"],p["dimensions"]["head_height"]
+                out["points_base"]={k:(pos+x*axis).tolist() for k,x in
+                                    (("tip",-(L+H)/2),("under_head",(L-H)/2),("head",L/2))}
+            packets.append(out)
+        indices={p["id"]:p["index"] for p in packets}
+        for g in plans:
+            g["part_index"]=indices[g["part"]]
+            g["on_index"]=indices.get(g["on"])
+        return dict(T_base_fixture=rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]).tolist(),
+                    fixture_median_px=fit["median_px"],parts=packets,seats=seats,goals=plans,
+                    unresolved=missing,budget_limited=perf_counter()>=deadline,seconds=perf_counter()-start)
+
+
+class ControllerWorld:
+    """Read a frozen step-zero packet with rcmj's world interface. Caller advances step_index."""
+    def __init__(self,packet):
+        self.packet=packet
+        self.by_id={p["id"]:p for p in packet["parts"]}
+        self.step_index=0
+
+    def step(self):
+        return self.step_index
+
+    def fixture(self):
+        transform=np.asarray(self.packet["T_base_fixture"])
+        return (float(transform[0,3]),float(transform[1,3]),float(np.arctan2(transform[1,0],transform[0,0])))
+
+    def part(self,name):
+        p=self.packet["parts"][name] if isinstance(name,int) else self.by_id[name]
+        dims={k:p["dimensions"].get(k,0.) for k in ("diameter","length","head_height","across_flats","thickness","outer_diameter","hole")}
+        return dict(T=np.array(p["T_base_part"]),shape=p["kind"],catalogue=p["catalogue"],**dims,
+                    confidence=p["confidence"],uncertain=p["uncertain"],
+                    **{key:p[key] for key in ("support_flat_index","support_flat_normal_base","support_flat_normal_local") if key in p})
+
+    def seat(self,seat_id):
+        s=self.packet["seats"][seat_id]
+        return dict(kind=s["kind"],xy=np.array(s["centre_base"][:2]),top_z=s["top_z_base"],floor_z=s["floor_z_base"],
+                    yaw=s["yaw_base"],half=np.array(s.get("tray_inner_half_xy",[0.,0.])),diameter=s.get("diameter",0.),
+                    across_flats=s.get("across_flats",0.),flat_normal_yaw=s.get("flat_normal_yaw_base",0.),
+                    chamfer=s.get("chamfer",0.))
