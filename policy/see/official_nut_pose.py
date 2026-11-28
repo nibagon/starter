@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from .official_parts import view_pixels
+from .official_parts import DIRS, shape, view_pixels
 
 def edge_maps(images):
     maps=[]
@@ -36,8 +36,9 @@ def rotation(angle,edge):
     if edge:return np.array([[0,-s,c],[0,c,s],[-1,0,0.]])
     return np.array([[c,-s,0],[s,c,0],[0,0,1.]])
 
-def fit_nut(part,spec,cameras,maps,table):
+def fit_nut(part,spec,cameras,maps,table,lists,recover=False):
     groups=templates(spec)
+    vertices,_=shape(spec)
     radius=spec["across_flats"]/2
     def evaluate(edge,angles,xy):
         z=table+(radius if edge else spec["thickness"]/2)
@@ -67,19 +68,38 @@ def fit_nut(part,spec,cameras,maps,table):
                 denom+=w.sum(2)
             valid=denom>14
             # A camera with no segmented component may still see a clean outline.
-            weight=1. if part["refs"][j]>=0 else .45
+            weight=(5. if j==0 else 1.) if part["refs"][j]>=0 else .45
             weights+=valid*weight
-            scores+=np.divide(observed,np.maximum(denom,1))*valid*weight
+            photo=np.divide(observed,np.maximum(denom,1))
+            if part["refs"][j]>=0:
+                cloud=(vertices@R.transpose(0,2,1))[:,None]+centres[None,:,None,:]
+                outline=view_pixels(cam,cloud).clip([0,0],[639,359])
+                support=lists[j][part["refs"][j]]["support"]
+                residual=(outline@DIRS.T).max(axis=2)-support
+                photo=.55*photo+.45*np.exp(-.10*residual**2).mean(axis=2)
+            scores+=photo*valid*weight
         scores/=np.maximum(weights,.1)
+        if not recover:
+            scores-=.05*np.linalg.norm(xy-part["pos"][:2],axis=1)/.005
         k,i=np.unravel_index(scores.argmax(),scores.shape)
         return float(scores[k,i]),centres[i],angles[k],edge
     def grid(c,step,n):
         t=np.arange(-n,n+1)*step
         return c+np.stack(np.meshgrid(t,t),axis=-1).reshape(-1,2)
     coarse=grid(part["pos"][:2],.004,4)
-    picks=[evaluate(e,np.radians(np.arange(0,180 if e else 60,10)),coarse) for e in (False,True)]
+    initial_edge=abs(part["rot"][2,2])<.7
+    states=(False,True) if recover or (initial_edge and part["views"]==1) else (initial_edge,)
+    picks=[]
+    for e in states:
+        angles=np.radians(np.arange(0,180 if e else 60,10))
+        if e and initial_edge and not recover:
+            initial=np.arctan2(part["rot"][1,2],part["rot"][0,2])
+            angles=initial+np.radians([-4,0,4])
+        picks.append(evaluate(e,angles,coarse))
     best=max(picks,key=lambda p:p[0])
     val,pos,angle,e=best
-    fine=evaluate(e,angle+np.radians(np.arange(-8,9,2)),grid(pos[:2],.001,3))
+    fine_angles=angle+np.radians(np.arange(-8,9,2))
+    if e and initial_edge and not recover:fine_angles=np.array([initial])
+    fine=evaluate(e,fine_angles,grid(pos[:2],.001,3))
     val,pos,angle,e=fine
     return part|dict(pos=pos,rot=rotation(angle,e),edge_quality=val)

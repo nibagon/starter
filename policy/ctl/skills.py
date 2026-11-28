@@ -242,7 +242,11 @@ def place(arm, g, part, seat, fixture, log, step):
     if q_lift is None:
         return "failed: cannot lift"
     best = None
-    for T_release, pre in release_options(g, part, seat, fixture):
+    try:
+        options = release_options(g, part, seat, fixture)
+    except NotImplementedError as exc:
+        return f"failed: placing not supported yet ({exc})"
+    for T_release, pre in options:
         T_over = T_release.copy()
         T_over[2, 3] = max(T_release[2, 3], need) if seat["kind"] == "tray" else T_release[2, 3] + pre
         for seed in (q_lift, arm.target):
@@ -274,21 +278,29 @@ def place(arm, g, part, seat, fixture, log, step):
 
 
 def run_jobs(arm, world, jobs, log=print):
-    """jobs: [(part name, seat id)] in order. After the last one the hand stays open and still: the simulator ends
-    the repetition when the parts have been at rest for six steps."""
-    g = None
+    """jobs: [(part name, seat id)] in order. A job that cannot be planned is skipped; one that fails lets go and
+    the next is tried. After the last one the hand stays open and still: the simulator ends the repetition when
+    the parts have been at rest for six steps."""
+    grip = 1.0
     for i, (name, seat_id) in enumerate(jobs):
-        part, seat, fixture = world.part(name), world.seat(seat_id), world.fixture()
-        g = plan_grasp(part, seat)
+        try:
+            part, seat, fixture = world.part(name), world.seat(seat_id), world.fixture()
+            g = plan_grasp(part, seat)
+        except (NotImplementedError, KeyError) as exc:
+            log(f"{name} -> {seat_id}: skipped, not supported yet ({exc}) at step {world.step()}")
+            continue
+        grip = g.open
         status = yield from pick(arm, g, log, world.step)
         if not status:
             status = yield from place(arm, g, part, seat, fixture, log, world.step)
         status = status or "done"
         log(f"{name} -> {seat_id}: {status} at step {world.step()}")
         if status != "done":
-            return status
+            for _ in range(4):                                # let go of whatever is in the hand, where it is
+                yield arm.hold(), g.open
+            continue
         if i + 1 < len(jobs) and seat["kind"] != "tray":      # back out the way we came before going for the next part
             yield from move(arm, g.q_retreat, g.open, tol=0.03)
     for _ in range(60):
-        yield arm.hold(), (g.open if g else 1.0)
+        yield arm.hold(), grip
     return "done"

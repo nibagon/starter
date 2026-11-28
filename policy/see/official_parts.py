@@ -257,8 +257,8 @@ def refine_flat_washer(part, spec, image, camera, table):
     return part|dict(pos=np.r_[centre[:2]+offset,table+spec["thickness"]/2],rot=np.eye(3))
 
 
-def estimate_parts(masks,cameras,fixture,catalogue,refine=False):
-    lists=component_lists(masks,cameras,fixture)
+def estimate_parts(masks,cameras,fixture,catalogue,refine=False,lists=None):
+    if lists is None:lists=component_lists(masks,cameras,fixture)
     proposals=[]
     # Wrist and high-side anchors provide a useful support-plane intersection.
     for j in (0,2):

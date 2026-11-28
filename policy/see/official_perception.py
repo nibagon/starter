@@ -13,7 +13,9 @@ from .official_grounding import disappeared, ground, seat_packets
 from .official_masks import PartMasks
 from .official_washer import moved_washer
 from .official_nut_pose import edge_maps, fit_nut
-from .official_parts import Catalogue, estimate_parts, nut_alternatives, refine_flat_washer, work_roi, yaw_rot
+from .official_nut_yaw import observe_nut_yaw
+from .official_bolt_pose import fit_bolt
+from .official_parts import Catalogue, component_lists, estimate_parts, nut_alternatives, refine_flat_washer, work_roi, yaw_rot
 
 CAMERAS=("wrist","left","right")
 
@@ -37,7 +39,8 @@ class OfficialPerception:
             raise ValueError("Unknown mask model file")
         if not path.is_file():
             path=weights/("masks.xml" if path.name.endswith(".gz") else "masks.xml.gz")
-        if hashlib.sha256(path.read_bytes()).hexdigest()!=meta["sha256"]:
+        expected_hash=meta.get("sha256_gz",meta["sha256"]) if path.suffix==".gz" else meta["sha256"]
+        if hashlib.sha256(path.read_bytes()).hexdigest()!=expected_hash:
             raise ValueError("Part-mask weights do not match their manifest")
         self.masks=PartMasks(path)
         setup=json.loads((weights/"goal_camera.json").read_text())
@@ -61,11 +64,13 @@ class OfficialPerception:
         goal_cameras=[self.goal_camera,*cameras[1:]]
         masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
         goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
-        parts=estimate_parts(masks,cameras,self.fixture,self.catalogue,refine=True)
+        lists=component_lists(masks,cameras,self.fixture)
+        parts=estimate_parts(masks,cameras,self.fixture,self.catalogue,refine=True,lists=lists)
         requested_nut="nut" in obs["instruction"].lower()
-        if requested_nut or any(p["kind"]=="nut" for p in parts):
+        if requested_nut or any(p["kind"] in ("nut","bolt") for p in parts):
             edges=edge_maps(live)
-            parts=[fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table)
+            parts=[fit_bolt(p,self.catalogue,self.fixture,pose,cameras,edges,lists) if p["kind"]=="bolt" else p for p in parts]
+            parts=[fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists)
                    if p["kind"]=="nut" else p for p in parts]
             if requested_nut and not any(p["kind"]=="nut" for p in parts):
                 choices=[]
@@ -73,7 +78,7 @@ class OfficialPerception:
                     if any(q["score"]>.53 and np.linalg.norm(p["pos"]-q["pos"])<.035 for q in parts):continue
                     change=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
                     if max((x for x in change if x is not None),default=0.)<.45:continue
-                    p=fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table)
+                    p=fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists,recover=True)
                     if p["edge_quality"]>.38:choices.append(p)
                     if len(choices)>=4:break
                 if choices:
@@ -110,6 +115,8 @@ class OfficialPerception:
             if p["kind"]=="washer":uncertain.append("yaw_unobservable")
             out.update(index=i,T_base_part=rigid(R,pos).tolist(),axis_base=axis.tolist(),
                        confidence=dict(silhouette_iou=p["overlap"],axis_margin=p["axis_margin"]),uncertain=uncertain)
+            if p.get("method")=="source_ring_change":
+                out["confidence"].update(silhouette_iou=None,ring_change=p["score"])
             if p["kind"]=="bolt":
                 L,H=p["dimensions"]["length"],p["dimensions"]["head_height"]
                 out["points_base"]={k:(pos+x*axis).tolist() for k,x in
@@ -142,7 +149,8 @@ class ControllerWorld:
         p=self.packet["parts"][name] if isinstance(name,int) else self.by_id[name]
         dims={k:p["dimensions"].get(k,0.) for k in ("diameter","length","head_height","across_flats","thickness","outer_diameter","hole")}
         return dict(T=np.array(p["T_base_part"]),shape=p["kind"],catalogue=p["catalogue"],**dims,
-                    confidence=p["confidence"],uncertain=p["uncertain"])
+                    confidence=p["confidence"],uncertain=p["uncertain"],
+                    **{key:np.asarray(p[key]) for key in ("support_flat_normal_base","support_flat_normal_local") if key in p})
 
     def seat(self,seat_id):
         s=self.packet["seats"][seat_id]
