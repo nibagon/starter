@@ -3,6 +3,7 @@ import re
 import cv2
 import numpy as np
 from .official_parts import KINDS
+from .official_goal_images import visual_goal
 
 
 def seat_packets(fixture,pose):
@@ -28,21 +29,31 @@ def seat_packets(fixture,pose):
 
 def clauses(sentence):
     text=sentence.lower().replace("-"," ")
+    text=re.sub(r"\b(smaller|larger|shorter|longer|smallest|largest|middle) of (?:the )?(?:two |three )?(bolts|nuts|washers)\b",
+                lambda m:m[1]+" "+m[2][:-1],text)
     prefix=re.match(r"\s*(before|after)\s+([^,]+),\s*(.+)",text)
     if prefix:
         first,second=prefix.group(2,3)
         text=" then ".join((second,first) if prefix[1]=="before" else (first,second))
-    chunks=re.split(r"[.;]|\b(?:and then|then|and|afterwards)\b",text)
+    elif re.search(r"\bonce\b",text):
+        later,earlier=re.split(r"\bonce\b",text,maxsplit=1)
+        if re.search(r"\b(?:bolt|nut|washer)s?\b",later) and re.search(r"\b(?:bolt|nut|washer)s?\b",earlier):
+            text=earlier+" then "+later
+    chunks=re.split(r"[.;]|\b(?:and then|then|and|afterwards|finally)\b",text)
     result=[]
     for chunk in chunks:
         found=re.search(r"\b(bolt|nut|washer)s?\b",chunk)
         if found:
             result.append([found.group(1),chunk.strip()])
-        elif result:
+        elif re.search(r"\b(?:part|object|piece|fastener|remainder)s?\b",chunk):
+            result.append([None,chunk.strip()])
+        elif result and chunk.strip(" ,"):
             result[-1][1]+=" "+chunk.strip()
     if len(result)>1:
         # A common destination can follow a coordinated noun phrase.
         for i in range(len(result)-1):
+            if not re.match(r"(?:the|a|an|both|each|every|all|two|three|smaller|larger|bolt|nut|washer)\b",result[i+1][1]):
+                continue
             if not re.search(r"tray|pocket|hole|bore|shank|(?:over|on|onto|around)\s+(?:the\s+)?(?:\w+\s+){0,3}bolt\b",result[i][1]):
                 rest=re.search(r"\b(?:in|into|to|on)\b.*",result[i+1][1])
                 if rest:result[i][1]+=" "+rest.group()
@@ -120,14 +131,24 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
     used=set()
     missing=[]
     requests=clauses(sentence)
-    if not requests and re.search(r"\b(?:part|object|piece|fastener)\b",sentence.lower()):
-        requests=[(None,sentence.lower())]
-    if not requests:return [],[sentence]
+    movement={}
+    for p in parts:
+        shifts=[disappeared(p,current_cameras[i],current_masks[i],goal_masks[i])
+                for i in (1,2) if p["refs"][i]>=0 or p.get("method")=="source_ring_change"]
+        visible=[x for x in shifts if x is not None]
+        movement[p["id"]]=float(np.mean(visible)) if visible else 0.
+    def infer(part):
+        blocked={g["seat"] for g in plan if g["seat"] not in (None,"tray")}
+        return visual_goal(part,seats,parts,fits,current_masks,goal_masks,goal_cameras,blocked)
     expanded=[]
     for kind,phrase in requests:
         count=1
-        if kind and re.search(r"\b(both|each|every|all)\s+(?:the\s+)?(?:three\s+)?"+kind+r"s?\b",phrase):
-            count=2 if re.search(r"\bboth\b",phrase) else max(1,sum(p["kind"]==kind for p in parts))
+        if kind:
+            subject=re.search(r"\b"+kind+r"(s?)\b",phrase)
+            if subject[1] or re.search(r"\b(?:each|every|both|all)\b",phrase[:subject.start()]):
+                count=max(1,sum(p["kind"]==kind for p in parts))
+                if re.search(r"\b(?:both|two)\b",phrase[:subject.start()]):count=2
+                elif re.search(r"\bthree\b",phrase[:subject.start()]):count=3
         expanded.extend([(kind,phrase)]*count)
     for kind,phrase in expanded:
         family="tray" if "tray" in phrase and not re.search(r"hole|bore|pocket",phrase) else (
@@ -143,12 +164,6 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
         def size(p):
             s=p["dimensions"]
             return s.get("length",s.get("across_flats",s.get("outer_diameter",0)))
-        movement={}
-        for p in candidates:
-            shifts=[disappeared(p,current_cameras[i],current_masks[i],goal_masks[i])
-                    for i in (1,2) if p["refs"][i]>=0]
-            visible=[x for x in shifts if x is not None]
-            movement[p["id"]]=np.mean(visible) if visible else 0.
         def rank(p):
             peer_sizes=[size(q) for q in candidates]
             metric=0.
@@ -171,13 +186,13 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
         part=max(candidates,key=rank)
         kind=part["kind"]
         if family is None and not washer_on:
-            # Require a visible destination when the sentence leaves it unspecified.
-            evidence=sorted(((goal_evidence(part,s,goal_masks,goal_cameras),s["kind"]) for s in seats.values()
-                             if fits(part,s)),reverse=True)
-            if not evidence or evidence[0][0]<.25:
+            inferred=infer(part) if movement[part["id"]]>.4 else None
+            if inferred is None:
                 missing.append(phrase)
-                continue
-            family=evidence[0][1]
+            else:
+                plan.append(inferred)
+                used.add(part["id"])
+            continue
         item=dict(part=part["id"],seat=None,on=None,pose=None,clause=phrase)
         if washer_on:
             supports=[p for p in parts if p["kind"]=="bolt" and p["rot"][2,0]<-.7]
@@ -192,7 +207,7 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
         else:
             search=[s for s in seats.values() if s["kind"]==family]
             if family!="tray":
-                adjective=described_size(phrase,"hole|bore|pocket|recess")
+                adjective=described_size(phrase,"holes?|bores?|pockets?|recess(?:es)?")
                 dimension="diameter" if family=="hole_vertical" else "across_flats"
                 named=re.search(r"\bm(\d+)\s+(?:hex\s+)?(?:bore|hole|pocket|recess)\b",phrase)
                 if named:
@@ -207,12 +222,16 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
                         search=[s for s in search if s["id"] in antecedents]
                 search=[s for s in search if fits(part,s)]
             if not search:
-                missing.append(phrase)
+                inferred=infer(part) if movement[part["id"]]>.6 else None
+                if inferred:
+                    plan.append(inferred)
+                    used.add(part["id"])
+                else:missing.append(phrase)
                 continue
             def seat_score(s):
                 if family=="tray":return 1.
                 bonus=0.
-                if kind in ("nut","bolt") and re.search(r"\b(?:match\w*|own|fits? its size)\b",phrase):
+                if kind in ("nut","bolt") and re.search(r"\b(?:match\w*|own|fits? its size|(?:its|their) (?:hex )?(?:holes?|bores?|pockets?))\b",phrase):
                     ms=re.search(r"_m(\d+)",part["catalogue"])
                     if ms and s.get("intended_size")=="m"+ms.group(1):bonus+=1.1
                 return bonus+goal_evidence(part,s,goal_masks,goal_cameras)
@@ -230,6 +249,16 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
                     continue
         used.add(part["id"])
         plan.append(item)
+    # Recover a missing, unmentioned actor only when the stationary views show
+    # it leaving its source and the goal foreground fits a distinct destination.
+    named_kinds={kind for kind,_ in requests if kind}
+    for p in sorted(parts,key=lambda p:-movement[p["id"]]):
+        if p["id"] in used or p["kind"] in named_kinds or p["views"]<2 or movement[p["id"]]<.82:continue
+        inferred=infer(p)
+        if inferred is not None:
+            plan.append(inferred)
+            used.add(p["id"])
+    if not plan and not missing:missing.append(sentence)
     # A bolt passing through a washer requires the washer seated over the same bore.
     for goal in list(plan):
         if not goal["seat"] or not goal["on"]:

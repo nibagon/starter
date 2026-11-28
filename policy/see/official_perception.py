@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 from time import perf_counter
 
@@ -9,7 +10,7 @@ import cv2
 import numpy as np
 
 from .official_fixture import Camera, Fixture, fit_pose, register_side, rigid, wrist
-from .official_grounding import disappeared, ground, seat_packets
+from .official_grounding import clauses, disappeared, ground, seat_packets
 from .official_masks import PartMasks
 from .official_washer import moved_washer
 from .official_nut_pose import edge_maps, fit_nut
@@ -107,18 +108,27 @@ class OfficialPerception:
             def moved_nut(p):
                 evidence=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
                 return max((x for x in evidence if x is not None),default=0.)
-            if requested_nut and not any(p["kind"]=="nut" and moved_nut(p)>=.45 for p in parts):
+            nut_clauses=[phrase for kind,phrase in clauses(obs["instruction"]) if kind=="nut"]
+            minimum=sum(3 if re.search(r"\bthree nuts\b",phrase) else
+                        2 if re.search(r"\bnuts\b|\b(?:each|every) nut\b",phrase) else 1 for phrase in nut_clauses)
+            found=[p for p in parts if p["kind"]=="nut" and moved_nut(p)>=.45]
+            if requested_nut and len(found)<max(1,minimum):
                 choices=[]
                 for p in nut_alternatives(masks,cameras,self.fixture,self.catalogue,deadline):
                     if perf_counter()>=deadline:break
                     if moved_nut(p)<.45:continue
+                    if any(np.linalg.norm(q["pos"]-p["pos"])<.035 for q in found):continue
+                    if minimum>1 and any(q["kind"]!="nut" and q["kind"] in obs["instruction"].lower()
+                                         and np.linalg.norm(q["pos"]-p["pos"])<.035 for q in parts):continue
                     p=fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists,recover=True)
                     if p["edge_quality"]>.38:choices.append(p)
                     if len(choices)>=4:break
-                if choices:
-                    nut=max(choices,key=lambda p:p["edge_quality"]+.25*p["score"])
+                for nut in sorted(choices,key=lambda p:p["edge_quality"]+.25*p["score"],reverse=True):
+                    if len(found)>=max(1,minimum):break
+                    if any(np.linalg.norm(q["pos"]-nut["pos"])<.035 for q in found):continue
                     parts=[p for p in parts if np.linalg.norm(p["pos"]-nut["pos"])>=.035 and
                            sum(i>=0 and i==j for i,j in zip(p["refs"],nut["refs"]))<2]+[nut]
+                    found.append(nut)
         if perf_counter()<deadline and "washer" in obs["instruction"].lower() and not any(p["kind"]=="washer" for p in parts):
             ring=moved_washer(live,goal,cameras,pose,self.fixture.table,self.catalogue)
             if ring is not None:

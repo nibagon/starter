@@ -20,6 +20,7 @@ clear of the fixture: `clear.clearance` decides.
 One job = `do_job(arm, world, part name, seat id)`: plan the grasp for that destination, pick, carry, place.
 """
 import math
+import os
 
 import numpy as np
 
@@ -29,6 +30,8 @@ from . import kin
 TABLE = kin.TABLE_Z
 BLOCK_TOP = TABLE + 0.115      # the fixture's raised block
 PAD_CLEAR = 0.003              # how far the pads' ends stay above the table when picking from it
+DEEP_FIRST = float(os.environ.get("RC_DEEP_FIRST", "0.3"))          # rad of extra travel accepted to let a bolt go 8 mm deeper in its hole
+RELEASE_ROOM = float(os.environ.get("RC_RELEASE_ROOM", "0.012"))   # the arm's own clearance asked for where a bolt is let go (0.005 lets it go deeper: fixes jams, breaks other cases; under test)
 SQUEEZE_HEAD = False           # close the pads once on a bolt's head after it has dropped into its hole (tried 28 Nov: no gain, 150-370 N)
 UP = np.array([0.0, 0.0, 1.0])
 
@@ -460,7 +463,7 @@ def release_options(g, part, seat, fixture):
             z0 = seat["top_z"] + gap - low_pad
             for spin in np.radians(np.arange(0.0, 360.0, 15.0)):
                 R = _rot_z(spin) @ np.column_stack([UP, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])   # bolt x up
-                out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.04, 0.3 * (gap - ring - 0.006) / 0.016))
+                out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.04, DEEP_FIRST * (gap - ring - 0.006) / 0.016))
     elif kind in ("hole_vertical", "on_bolt") and part["shape"] == "washer":   # flat over a hole, or over a standing bolt down onto its head
         t = part["thickness"]
         rise = (seat["shank_top"] - seat["top_z"] + 0.075) if kind == "on_bolt" else 0.03
@@ -516,7 +519,8 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
             if others:                                       # the fingers must also stay off whatever already lies near the seat
                 free = min(free, clear.clearance(q_rel, None, command=g.open, others=others)[0])   # as wide as the hand will open there
             trip = float(np.abs(q_over - arm.target).max() + np.abs(q_rel - q_over).max())
-            cost = trip + (extra[0] if extra else 0.0) + (0.0 if free > 0.012 else 10.0 + 100.0 * (0.012 - free))
+            room = RELEASE_ROOM if (seat["kind"] == "hole_vertical" and part["shape"] == "bolt") else 0.012
+            cost = trip + (extra[0] if extra else 0.0) + (0.0 if free > room else 10.0 + 100.0 * (room - free))
             if best is None or cost < best[0]:
                 best = (cost, q_over, q_rel, free, trip)
     if best is None:
