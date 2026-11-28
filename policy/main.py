@@ -55,7 +55,12 @@ class RCPolicy(Policy):
         packet = self.vision.observe(obs)
         world = self.ControllerWorld(packet)
         self.world = world
-        jobs = [(g["part"], g["seat"]) for g in packet.get("goals", []) if g.get("seat")]
+        goals = packet.get("goals", [])
+        # what the controller can do today: a part into a plain seat. A goal "on" another part or with a required
+        # pose (a standing bolt) is left alone rather than attempted wrongly.
+        jobs = [(g["part"], g["seat"]) for g in goals if g.get("seat") and not g.get("on") and not g.get("pose")]
+        if len(jobs) != len(goals):
+            print(f"[rc] {len(goals) - len(jobs)} goal(s) not supported yet: {[g for g in goals if (g.get('part'), g.get('seat')) not in jobs]}", flush=True)
         print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}", flush=True)
         print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; jobs {jobs}; "
               f"unresolved {packet.get('unresolved')}; perception {time.perf_counter() - t0:.2f} s", flush=True)
