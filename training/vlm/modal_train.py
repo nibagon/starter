@@ -3,7 +3,7 @@
 Uses the judged image's torch/transformers versions so the saved model loads at judging time.
 
     modal run training/vlm/modal_train.py::train --run v1 --name ft1 --epochs 2
-    modal run training/vlm/modal_train.py::train --run v1 --name ft2 --init ft1 --edge 1536 --vision-lr-scale 1 --epochs 3
+    modal run training/vlm/modal_train.py::train --run v1 --name ft2 --init ft1 --edge 1536 --vision-lr-scale 1 --epochs 3 --accum 2
     modal run training/vlm/modal_train.py::evaluate --run v1 --name ft1 --limit 300
 """
 from __future__ import annotations
@@ -19,6 +19,7 @@ image = (
     .pip_install("torch==2.14.1", "torchvision==0.29.1", "transformers==5.22.2", "accelerate==1.16.0",
                  "safetensors==0.8.0", "tokenizers==0.23.3", "num2words==0.5.14", "huggingface_hub==1.33.0",
                  "pillow", "numpy")
+    .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .add_local_file(HERE / "vlm_common.py", "/root/vlm_common.py")
 )
 app = modal.App("rc-vlm-train", image=image)
@@ -59,7 +60,8 @@ def load(path: str, edge: int = 0):
 
 @app.function(gpu="H100", cpu=16, memory=65536, timeout=8 * 3600, volumes={"/data": data, "/runs": runs})
 def train(run: str = "v1", name: str = "ft1", epochs: float = 2.0, lr: float = 2e-5, batch: int = 16,
-          max_steps: int = 0, init: str = "", edge: int = 0, vision_lr_scale: float = 0.25) -> dict:
+          max_steps: int = 0, init: str = "", edge: int = 0, vision_lr_scale: float = 0.25,
+          accum: int = 1) -> dict:
     import math, time
     import torch
     from PIL import Image
@@ -96,7 +98,7 @@ def train(run: str = "v1", name: str = "ft1", epochs: float = 2.0, lr: float = 2
     warm = min(200, total // 10)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1.0, (s + 1) / max(1, warm)) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / max(1, total)))))
-    loader = torch.utils.data.DataLoader(rows, batch_size=batch, shuffle=True, drop_last=True, num_workers=14,
+    loader = torch.utils.data.DataLoader(rows, batch_size=batch // accum, shuffle=True, drop_last=True, num_workers=14,
                                          collate_fn=collate, persistent_workers=True, prefetch_factor=4)
     t0, step = time.time(), 0
 
@@ -106,11 +108,11 @@ def train(run: str = "v1", name: str = "ft1", epochs: float = 2.0, lr: float = 2
 
     it = batches()
     while step < total:
-        enc = next(it)
-        enc = {k: v.cuda() for k, v in enc.items()}
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            loss = model(**enc).loss
-        loss.backward()
+        for _ in range(accum):
+            enc = {k: v.cuda() for k, v in next(it).items()}
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                loss = model(**enc).loss
+            (loss / accum).backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
         step += 1
