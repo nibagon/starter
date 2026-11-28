@@ -35,7 +35,9 @@ def weights_dir() -> Path:
 
 
 SEAT_SECOND_LOOK = os.environ.get("RC_SEAT_LOOK", "1") != "0"     # switches for measuring what each second look is worth
-NUT_SECOND_LOOK = os.environ.get("RC_NUT_LOOK", "0") != "0"      # off: 96 paired runs, it costs more steps than the precision it buys
+# the look at a flat nut before it is picked: "rule" (tryout's paired runs: it pays for an M30 or M36 nut going into the
+# pocket of its own size, and costs points otherwise), "1" every flat nut, "0" never
+NUT_SECOND_LOOK = os.environ.get("RC_NUT_LOOK", "rule")
 
 
 def hold(gripper: float = 1.0) -> dict[str, Any]:
@@ -59,6 +61,7 @@ class World:
 
     def __init__(self, base, nut_yaw, seat_look=None, edge_look=None):
         self.base, self.nut_yaw, self.seat_look, self.edge_look = base, nut_yaw, seat_look, edge_look
+        self.moved = {}
         self.step_index = 0
 
     def step(self):
@@ -71,7 +74,14 @@ class World:
         return list(self.base.by_id)
 
     def part(self, name):
-        return self.base.part(name)
+        part = self.base.part(name)
+        return {**part, "T": self.moved[name], "loose": True} if name in self.moved else part
+
+    def set_pose(self, name, T):
+        """A part has been put somewhere else on purpose: this is where it should now be."""
+        self.moved[name] = np.array(T, float)
+
+    can_look_again = False          # no fresh look from the start pose yet: the executor skips its re-look recovery
 
     def seat(self, seat_id):
         return self.base.seat(seat_id)
@@ -91,9 +101,13 @@ class World:
         return np.asarray(centre, float)[:2]
 
     def wants_second_look(self, part, seat):
-        if not NUT_SECOND_LOOK or part["shape"] != "nut" or seat["kind"] != "hex_pocket":
+        if NUT_SECOND_LOOK == "0" or part["shape"] != "nut" or seat["kind"] != "hex_pocket":
             return False
-        return abs(part["T"][2, 2]) > 0.8 or (abs(part["T"][2, 2]) < 0.45 and self.edge_look is not None)
+        flat = abs(part["T"][2, 2]) > 0.8
+        if NUT_SECOND_LOOK == "rule":
+            own = float(seat.get("across_flats") or 0.0) - float(part.get("across_flats") or 0.0) < 0.008
+            return flat and own and part.get("catalogue") in ("nut_m30", "nut_m36")
+        return flat
 
     def refine(self, name, part, seat, obs):
         raw = obs.get("raw")

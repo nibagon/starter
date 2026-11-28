@@ -101,4 +101,7 @@ def clearance(q, fixture=None, command=None, held=None, others=None):
         gaps = np.linalg.norm(pts[:, None, :] - o[None, :, :3], axis=2) - radii[:, None] - o[None, :, 3]
         free = np.minimum(free, gaps.min(axis=1))
     i = int(np.argmin(free))
+    safe, limit = kin.safety_margin(q)                       # the real arm's safety box and joint ranges, 2 cm kept
+    if safe - 0.02 < float(free[i]):
+        return safe - 0.02, limit
     return float(free[i]), names[i]
