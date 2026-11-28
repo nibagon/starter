@@ -69,6 +69,7 @@ class OfficialPerception:
         """Use JPEG bytes/base64 or native BGR arrays. No task id, seed or scorer fields are read."""
         start=perf_counter()
         self.side_cameras={}
+        self.retry_bolt_sources={}
         try:
             packet=self._observe(obs,start,start+budget_seconds)
             # Reject invalid numeric geometry before it can enter the arm's planners.
@@ -175,6 +176,8 @@ class OfficialPerception:
         plans,missing=ground(obs["instruction"],parts,seats,masks,goal_masks,cameras,goal_cameras)
         aligned=np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02
         plans,audit=reconcile(plans,parts,seats,fits,live,goal,masks,goal_masks,cameras,goal_cameras,aligned)
+        from .official_reinspection import remember_bolts
+        self.retry_bolt_sources=remember_bolts(parts,plans,live,goal,cameras,aligned)
         packets=[]
         for i,p in enumerate(parts):
             pos,R=p["pos"],p["rot"]
