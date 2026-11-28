@@ -444,8 +444,12 @@ ROLLED_CLEAR = float(os.environ.get("RC_ROLLED_CLEAR", "-0.006"))
 # A pick held back this near the grasp is taken where the hand stands (the shank is between the pads): by grasp kind,
 # metres, times RC_PICK_SHORT (0 turns it off). Standing, the pads are meant to stop 8 mm above the head: there is room.
 PICK_SHORT = float(os.environ.get("RC_PICK_SHORT", "1.0"))
-PICK_SHORT_BY = {"bolt on its head": 0.016}                       # (a leaning M16 5-7 mm short was not between the pads)
-PICK_SHORT_BACK = float(os.environ.get("RC_PICK_SHORT_BACK", "0.004"))   # the hand backs off this far first: nothing pressed while the pads close
+# (a leaning bolt: under wider variation the hand was held back 2 mm from the grasp, a finger on the table, and
+# the job given up with the bolt between the pads; 5-7 mm short it may not be between them)
+PICK_SHORT_BY = {"bolt on its head": 0.016, "bolt leaning": float(os.environ.get("RC_PICK_SHORT_LEAN", "0.004"))}
+# the hand backs off this far first, so that nothing is pressed while the pads close (a leaning bolt sits near the
+# pads' ends: there the hand only stops pushing)
+PICK_SHORT_BACK = {"bolt on its head": 0.004, "bolt leaning": 0.001}
 PRE_GRASP = ("failed: could not get to the part",)                # ended before the pads closed: the part was not taken
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
 LYING_ROLL_BELOW = float(os.environ.get("RC_LYING_ROLL_BELOW", "-0.004"))   # when the square grasp's modelled room at the block is below this
@@ -679,13 +683,14 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
         along = float(off @ g.approach)
         aside = float(np.linalg.norm(off - g.approach * along))
         if along > -0.001 and aside < 0.003:                  # short along the way down, not beside it
+            away = PICK_SHORT_BACK.get(g.kind, 0.004)
             back = here.copy()
-            back[:3, 3] -= g.approach * PICK_SHORT_BACK
+            back[:3, 3] -= g.approach * away
             q_back, found = kin.ik(back, np.asarray(obs["joint_pos"], float))
             if found:
                 yield from move(arm, q_back, g.open, tol=0.002, max_steps=8)
                 ok = True
-                log(f"{g.kind}: held back {short * 1000:.0f} mm from the grasp; backed off {PICK_SHORT_BACK * 1000:.0f} mm and closing there, at step {step()}")
+                log(f"{g.kind}: held back {short * 1000:.0f} mm from the grasp; backed off {away * 1000:.0f} mm and closing there, at step {step()}")
     if not ok:
         return "failed: could not get to the part"
     last = None
