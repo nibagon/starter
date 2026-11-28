@@ -137,14 +137,25 @@ def reconcile(plan,parts,seats,compatible,live,goal,masks,goal_masks,cameras,goa
         name=part["id"]
         if name in assigned or name in support or "moved" not in votes[name]:continue
         goal_job=None
-        if votes[name].count("moved")>=2:
+        if votes[name].count("moved")>=2 and "stayed" not in votes[name]:
             goal_job=visual_goal(part,seats,parts,compatible,masks,goal_masks,goal_cameras,set(),require_agreement=True)
         if goal_job is None:
             audit.append(dict(part=name,decision="uncertain",reason="possible missing actor"))
-        else:inferred.append(goal_job)
+        else:inferred.append(dict(goal_job,image_verified=True))
     new_plan=[]
     for item in plan:
         name=item["part"]
+        if item.get("clause")=="placement visible in goal images":
+            verified=None
+            if votes[name].count("moved")>=2 and "stayed" not in votes[name]:
+                verified=visual_goal(by_id[name],seats,parts,compatible,masks,goal_masks,goal_cameras,
+                                     set(),require_agreement=True)
+            if verified is None:
+                audit.append(dict(part=name,decision="uncertain",reason="source or destination lacks two-view confirmation"))
+                continue
+            new_plan.append(dict(verified,image_verified=True))
+            audit.append(dict(part=name,decision="pictures",reason="source departure and destination confirmed"))
+            continue
         if item.get("text_actor"):
             original=item["text_actor"]
             verified=votes[name].count("moved")>=2 and votes[original].count("stayed")>=2

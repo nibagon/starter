@@ -1,4 +1,6 @@
 """Step-zero, observation-only competition perception for the public MuJoCo cell."""
+from .official_threads import configure_environment, bound_loaded_pools
+configure_environment()
 import base64
 import hashlib
 import json
@@ -10,7 +12,7 @@ import cv2
 import numpy as np
 
 from .official_fixture import Camera, Fixture, fit_pose, register_side, rigid, wrist
-from .official_grounding import clauses, disappeared, ground, seat_packets
+from .official_grounding import clauses, disappeared, ground, seat_packets, unresolved_after_images
 from .official_goal_images import reconcile
 from .official_grounding import fits
 from .official_goal_camera import choose_goal_camera
@@ -54,6 +56,7 @@ class OfficialPerception:
                            side_cameras=getattr(self,"side_cameras",{}))
 
     def __init__(self,assets,weights):
+        self._cpu_limits=bound_loaded_pools(cv2)
         assets,weights=Path(assets),Path(weights)
         self.fixture=Fixture(assets)
         self.catalogue=Catalogue(assets)
@@ -221,6 +224,9 @@ class OfficialPerception:
         plans,missing=ground(obs["instruction"],parts,seats,masks,goal_masks,cameras,goal_cameras)
         aligned=np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02
         plans,audit=reconcile(plans,parts,seats,fits,live,goal,masks,goal_masks,cameras,goal_cameras,aligned)
+        missing=unresolved_after_images(missing,plans,parts)
+        from .official_tray_pose import apply as read_tray_poses
+        read_tray_poses(plans,parts,seats,masks,goal_masks,goal_cameras)
         from .official_reinspection import remember_bolts
         self.retry_bolt_sources=remember_bolts(parts,plans,live,goal,cameras,aligned)
         packets=[]

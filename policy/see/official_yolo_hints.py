@@ -31,6 +31,8 @@ class YoloHints:
         os.environ.setdefault("YOLO_CONFIG_DIR", "/scratch/ultralytics")
         os.environ.setdefault("YOLO_OFFLINE", "1")
         from ultralytics import YOLO
+        from .official_threads import bound_loaded_pools
+        self._cpu_limits=bound_loaded_pools(cv2)
         self.mode = mode
         self.model = YOLO(str(Path(weights) / "best.pt"), task="pose")
         self.model.predict(np.zeros((360, 640, 3), np.uint8), verbose=False)

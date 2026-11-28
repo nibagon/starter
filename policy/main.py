@@ -53,6 +53,10 @@ def rest(gripper: float = 1.0) -> dict[str, Any]:
 
 SURVEY = os.environ.get("RC_SURVEY", "1") == "1"                # a second look from a turned shoulder when the first look asks for one
 SURVEY_J1 = float(os.environ.get("RC_SURVEY_J1", "0.24"))       # rad on the shoulder pan from the start pose
+# A bolt for the tray is stood on its head when the reading of the wanted pose is not certain: the tray accepts a part
+# in any pose, so standing costs a little time where it was not asked for and saves the repetition where it was.
+STAND_UNSURE = os.environ.get("RC_STAND_UNSURE", "1") == "1"
+STAND_ALWAYS = os.environ.get("RC_STAND_ALWAYS", "0") == "1"     # every bolt for the tray, whatever was read (off)
 
 
 class World:
@@ -294,6 +298,17 @@ class RCPolicy(Policy):
         # another part (a bolt through a washer, a washer over a standing bolt) or in a required pose (standing)
         jobs = [{"part": g["part"], "seat": g.get("seat") or "", "on": g.get("on") or "", "pose": g.get("pose") or ""}
                 for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]
+        shapes = {p.get("id"): str(p.get("catalogue") or "") for p in packet.get("parts", [])}
+        tray_bolts = [j for j in jobs if j["seat"] == "tray" and not j["on"] and shapes.get(j["part"], "").startswith("bolt")]
+        for job, g in zip(jobs, [g for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]):
+            unsure = job["pose"] == "unsure" or bool(g.get("pose_unsure"))
+            if job["pose"] not in ("", "standing"):
+                job["pose"] = ""                                 # the controller knows one pose only
+            # (with several bolts for the tray the pictures are not asked which of them stands: nothing is assumed)
+            if (job in tray_bolts and job["pose"] != "standing"
+                    and (STAND_ALWAYS or (STAND_UNSURE and unsure and len(tray_bolts) == 1))):
+                job["pose"], job["soft_pose"] = "standing", True  # a precaution: laid down instead if it cannot be stood
+                print(f"[rc] {job['part']}: the wanted pose in the tray is not certain; it will be stood on its head", flush=True)
         print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; "
               f"jobs {[(j['part'], j['seat'] or 'on ' + j['on'], j['pose']) for j in jobs]}; "
               f"unresolved {packet.get('unresolved')}; perception {time.perf_counter() - t0:.2f} s", flush=True)

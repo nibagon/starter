@@ -1188,7 +1188,22 @@ def _tip_release(g, part, seat):
 
 
 SEAT_FIRST = os.environ.get("RC_SEAT_FIRST", "1") == "1"          # look at the hole before taking a bolt whose grasp hides it on arrival
+SEAT_LOOK_PLUMB = os.environ.get("RC_SEAT_LOOK_PLUMB", "0") == "1"   # the camera's axis vertical for that look, not the palm's (off: no gain measured)
 SEAT_FIRST_FROM = float(os.environ.get("RC_SEAT_FIRST_FROM", "0.020"))   # bolts at least this thick (the M16 has gone in from every start tried)
+
+
+def camera_plumb_over(point, height=0.235):
+    """Palm poses that put the wrist camera `height` straight above a point with its optical axis vertical."""
+    t, a = kin.T_PALM_CAM[:3, 3], _unit(kin.T_PALM_CAM[:3, 2])
+    # the rotation that takes the camera's optical axis (in the palm frame) to straight down
+    v = np.cross(a, -UP)
+    c = float(a @ -UP)
+    tilt = np.eye(3) if float(np.linalg.norm(v)) < 1e-9 else _about(v, math.acos(max(-1.0, min(1.0, c))))
+    out = []
+    for yaw in np.radians(np.arange(0.0, 360.0, 45.0)):
+        R = _rot_z(yaw) @ tilt
+        out.append(kin.pose(R, np.asarray(point, float) + UP * height - R @ t))
+    return out
 
 
 def look_at_seat(arm, world, seat_id, seat, fixture, others, log):
@@ -1196,7 +1211,7 @@ def look_at_seat(arm, world, seat_id, seat, fixture, others, log):
     Returns the correction to its centre (x, y in metres, at most 6 mm) or None."""
     point = np.array([seat["xy"][0], seat["xy"][1], seat["top_z"]])
     best = None
-    for T_look in camera_over(point):
+    for T_look in (camera_plumb_over(point) if SEAT_LOOK_PLUMB else camera_over(point)):
         q, ok = kin.ik(T_look, arm.target)
         if not ok or kin.safety_margin(q)[0] < 0.03:
             continue
@@ -1351,6 +1366,104 @@ def _seeds(q):
         s_[3:] += [d1, d2, d3]
         out.append(np.clip(s_, kin.Q_LOW, kin.Q_HIGH))
     return out
+
+
+TRAY_RESCUE = os.environ.get("RC_TRAY_RESCUE", "1") == "1"    # a part for the tray whose place there cannot be had is let go over the tray
+
+
+def _inside_tray(T_part, part, seat, margin=0.003):
+    """Seen from above, is the whole part inside the tray's inner walls at this pose?"""
+    half = np.asarray(seat["half"], float)
+    yaw = float(seat["yaw"])
+    across, along = np.array([math.cos(yaw), math.sin(yaw)]), np.array([-math.sin(yaw), math.cos(yaw)])
+    c = np.asarray(T_part[:2, 3], float) - np.asarray(seat["xy"], float)[:2]
+    if part["shape"] == "bolt":
+        reach = np.asarray(T_part[:2, 0], float) * 0.5 * (part["length"] + part["head_height"])
+        ends, r = [c + reach, c - reach], 0.5 * part["across_flats"] / 0.866
+    else:
+        ends, r = [c], 0.5 * (part["outer_diameter"] if part["shape"] == "washer" else part["across_flats"] / 0.866)
+    return all(abs(float(e @ across)) + r <= half[0] - margin and abs(float(e @ along)) + r <= half[1] - margin for e in ends)
+
+
+def _tall(T_part, part):
+    """Half the part's height as it is held."""
+    if part["shape"] == "bolt":
+        up = abs(float(T_part[2, 0]))
+        return 0.5 * (part["length"] + part["head_height"]) * up + 0.5 * part["across_flats"] / 0.866 * math.sqrt(max(0.0, 1.0 - up * up))
+    up = abs(float(T_part[2, 2]))
+    width = part["outer_diameter"] if part["shape"] == "washer" else part["across_flats"] / 0.866
+    return 0.5 * width * math.sqrt(max(0.0, 1.0 - up * up)) + 0.5 * part["thickness"] * up
+
+
+def drop_in_tray(arm, g, part, seat, fixture, log, step, others=None):
+    """The part is in the hand and the place planned for it in the tray was not reached: carry it over the tray as
+    it is held, a bolt held lying turned along the tray, and let go from just above the walls. The tray takes a part
+    in any pose; let go anywhere else it would count for nothing. Only from a pose that is clear of the fixture and
+    of the neighbours, with the whole part inside the walls seen from above, reached, and found so when measured.
+    True if it was let go there."""
+    held = held_spheres(g, part)
+    obs = yield arm.hold(), g.closed
+    if getattr(g, "reading", None) is None or obs["gripper"] < g.reading - 0.05:
+        return False                                          # nothing known to be in the hand
+    now = kin.palm(arm.target)
+    T_part = now @ g.T_palm_part
+    yaw_t, slot = float(seat["yaw"]), float(seat.get("along", 0.0))
+    xy = np.asarray(seat["xy"], float)[:2] + np.array([-math.sin(yaw_t), math.cos(yaw_t)]) * slot
+    yaws = [0.0] + [sign * k * math.pi / 6 for k in range(1, 6) for sign in (1.0, -1.0)] + [math.pi]
+    if part["shape"] == "bolt" and abs(float(T_part[2, 0])) < 0.8:   # held lying: along the tray, either way round
+        flat = _horizontal(T_part[:3, 0])
+        turn = math.atan2(math.cos(yaw_t), -math.sin(yaw_t)) - math.atan2(float(flat[1]), float(flat[0]))
+        yaws = [turn, turn + math.pi]
+    tall = _tall(T_part, part)                                # (a turn about the vertical leaves it as it is)
+    options, why, above = [], {}, 0.015
+    for above in (0.015, 0.03, 0.05, 0.075):                  # as low over the walls as a clear pose is to be had
+        centre = np.array([xy[0], xy[1], float(seat["top_z"]) + tall + above])
+        for yaw in yaws:
+            R = _rot_z(float(yaw)) @ now[:3, :3]
+            T = kin.pose(R, centre - R @ g.T_palm_part[:3, 3])
+            if not _inside_tray(T @ g.T_palm_part, part, seat):
+                why["wider than the tray"] = why.get("wider than the tray", 0) + 1
+                continue
+            for seed in _seeds(arm.target)[:3]:
+                q, ok = kin.ik(T, seed)
+                if not ok or kin.safety_margin(q)[0] < 0.02:
+                    why["out of reach"] = why.get("out of reach", 0) + 1
+                    continue
+                if clear.clearance(q, fixture, command=g.held, held=held, others=others)[0] <= 0.0:
+                    why["not clear"] = why.get("not clear", 0) + 1
+                    continue
+                options.append((float(np.abs(q - arm.target).max()), q))
+                break
+        if options:
+            break
+    if not options:
+        log(f"no pose over the tray to let go from ({', '.join(f'{k} {v}' for k, v in sorted(why.items()))})")
+        return False
+    q = min(options, key=lambda o: o[0])[1]
+    way = route(arm.target, q, fixture, command=g.held, held=held, others=others)
+    free = lambda a_, b_: path_clear(a_, b_, fixture, command=g.held, held=held, others=others) > 0.015
+    there = yield from travel(arm, way, g.closed, tol=0.06, last_tol=0.02, free=free)
+    obs = yield arm.hold(), g.closed
+    if not there or obs["gripper"] < g.reading - 0.05:
+        log(f"the pose over the tray was not reached at step {step()}")
+        return False                                          # not there, or the part gone on the way
+    T_meas = kin.palm(np.asarray(obs["joint_pos"], float)) @ g.T_palm_part
+    low = float(T_meas[2, 3]) - _tall(T_meas, part) - float(seat["top_z"])
+    if not _inside_tray(T_meas, part, seat, margin=0.0) or not 0.002 < low < above + 0.025:
+        log(f"over the tray, but not squarely or not at the height ({low * 1000:.0f} mm above its walls): not let go there")
+        return False                                          # not squarely over the tray at the right height
+    enough = g.held + 0.06
+    for _ in range(10):
+        obs = yield arm.hold(), g.open
+        if obs["gripper"] > enough:
+            break
+    else:
+        return False                                          # the hand did not open
+    up = raised(arm.target, float(np.clip(tall * 2.0 + 0.03, 0.04, 0.16)))   # straight up, clear of what was let go
+    if up is not None:
+        yield from move(arm, up, g.open, tol=0.006, max_steps=40)
+        g.q_retreat = up
+    return True
 
 
 def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
@@ -1832,6 +1945,24 @@ def _pass(arm, world, jobs, placed, log, hand):
             if status == "lay it down first" and prepared < 2:
                 prepared += 1
                 continue
+            if (job.get("soft_pose") and job.get("pose") and isinstance(status, str)
+                    and (status == "skipped" or status.startswith("failed"))):
+                # standing was a precaution, not a requirement read with certainty: into the tray the plain way
+                untouched = status == "skipped" or status.startswith("failed: the grasp is out of reach")   # refused before the pick
+                back = None
+                if not untouched:                             # it may lie somewhere else now
+                    try:
+                        back = yield from look_from_home(arm, world, world.fixture(), log,
+                                                         [s_ for spheres_ in placed.values() for s_ in spheres_])
+                    except Exception:
+                        back = None
+                job["pose"] = ""
+                if untouched or (back and job["part"] in back):
+                    log(f"{job['part']}: could not be stood in the tray ({status}); laid in it instead, at step {world.step()}")
+                    for key in ("laid", "staged", "relaid", "turned"):
+                        job.pop(key, None)
+                    prepared = 0
+                    continue
             if (isinstance(status, str) and status.startswith("failed: the grasp is out of reach") and not job.get("surveyed")
                     and hasattr(world, "survey") and getattr(world, "can_survey", False)):
                 # refused before anything was touched: where the part was seen may be wrong. A look from the side
@@ -1970,6 +2101,11 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
             def reseat(obs, seat_id=job["seat"]):
                 return world.refine_seat(seat_id, obs)
         status = yield from place(arm, g, part, seat, fixture, log, world.step, others, reseat)
+        if TRAY_RESCUE and seat["kind"] == "tray" and status in ("failed: could not get to the seat", "failed: the seat is out of reach"):
+            why = status
+            if (yield from drop_in_tray(arm, g, part, seat, fixture, log, world.step, others)):
+                log(f"{name}: its place in the tray could not be had ({why}); let go over the middle of the tray, at step {world.step()}")
+                status, job["dropped"] = None, True
     status = status or "done"
     if status == "done":                                  # where it now is: over its seat, as an obstacle for the next job
         top = seat["top_z"] + 0.02
@@ -1980,7 +2116,10 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
             along_ = float(seat.get("along", 0.0))
             cx = float(seat["xy"][0]) - math.sin(yaw_) * along_
             cy = float(seat["xy"][1]) + math.cos(yaw_) * along_
-            if part["shape"] == "bolt" and job.get("pose") != "standing":
+            if job.get("dropped"):                            # let go over the middle: it may lie anywhere in the tray
+                r_ = 0.5 * (part["length"] + part["head_height"]) if part["shape"] == "bolt" else 0.04
+                placed[name] = [(float(seat["xy"][0]), float(seat["xy"][1]), float(seat["floor_z"]) + 0.02, r_ + 0.004)]
+            elif part["shape"] == "bolt" and job.get("pose") != "standing":
                 reach = 0.5 * (part["length"] + part["head_height"])
                 r_ = 0.5 * part["across_flats"] / 0.866
                 placed[name] = [(cx - math.sin(yaw_) * u, cy + math.cos(yaw_) * u, float(seat["floor_z"]) + r_, r_ + 0.004)
