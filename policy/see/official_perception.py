@@ -69,6 +69,15 @@ class OfficialPerception:
         self.masks=PartMasks(path)
         from .official_yolo_hints import load
         self.hints=load(weights.parent)
+        from .official_changed_parts import changed_parts
+        self._changed_parts=changed_parts
+        self._fit_nut=fit_nut
+        self._nut_alternatives=nut_alternatives
+        dense_path=weights.parent/"dense_masks_v3"/"masks.onnx"
+        self.dense=dense_path.is_file()
+        if self.dense:
+            from .official_dense_runtime import install
+            install(self,dense_path)
         setup=json.loads((weights/"goal_camera.json").read_text())
         self.goal_camera=Camera.with_fovy(np.array(setup["T_base_optical"]),setup["fovy_deg"])
 
@@ -79,6 +88,7 @@ class OfficialPerception:
         self.retry_bolt_sources={}
         try:
             packet=self._observe(obs,start,start+budget_seconds)
+            if self.dense:packet["side_camera_fit"]=getattr(self,"survey_side_quality",{})
             # Reject invalid numeric geometry before it can enter the arm's planners.
             json.dumps(packet,allow_nan=False)
             return self._survey_packet(obs,packet)
@@ -111,18 +121,32 @@ class OfficialPerception:
         if fit is None:
             return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,unresolved=["fixture unavailable"],seconds=perf_counter()-start)
         pose=fit["pose"]
-        cameras=[camera]
-        for i,n in enumerate(CAMERAS[1:],1):
-            if perf_counter()>=deadline:return exhausted()
-            nominal=self.fixture.cameras[n]
-            estimated=register_side(self.fixture,live[i],nominal,pose)
-            if estimated is not None:
-                self.side_cameras[n]=estimated
-            cameras.append(estimated if estimated is not None else nominal)
+        if self.dense:
+            from .official_dense_runtime import cameras as dense_cameras
+            cameras=dense_cameras(self,live,pose,camera)
+            self.side_cameras.update(zip(CAMERAS[1:],cameras[1:]))
+        else:
+            cameras=[camera]
+            for i,n in enumerate(CAMERAS[1:],1):
+                if perf_counter()>=deadline:return exhausted()
+                nominal=self.fixture.cameras[n]
+                estimated=register_side(self.fixture,live[i],nominal,pose)
+                if estimated is not None:
+                    self.side_cameras[n]=estimated
+                cameras.append(estimated if estimated is not None else nominal)
         goal_cameras=[goal_camera,*cameras[1:]]
         if perf_counter()>=deadline:return exhausted()
-        masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
-        goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
+        if self.dense:
+            home=np.array([-2.932028,-1.278959,-2.076159,-1.365526,1.570474,.615173307])
+            q=np.asarray(obs.get("proprio",{}).get("joint_pos",[]))
+            aligned=q.shape==(6,) and np.max(np.abs(q-home))<.025
+            masks=[self.masks.paired(im,target if i or aligned else im,work_roi(cam,self.fixture))
+                   for i,(im,target,cam) in enumerate(zip(live,goal,cameras))]
+            goal_masks=[self.masks.paired(im,target if i or aligned else im,work_roi(cam,self.fixture))
+                        for i,(im,target,cam) in enumerate(zip(goal,live,goal_cameras))]
+        else:
+            masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
+            goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
         lists=component_lists(masks,cameras,self.fixture)
         if self.hints is not None:
             from .official_yolo_hints import apply
@@ -137,7 +161,7 @@ class OfficialPerception:
                    if p["kind"]=="bolt" and perf_counter()<deadline else p for p in parts]
             parts=[refine_standing_tip(p,self.catalogue.specs[p["catalogue"]],live[0],camera,self.fixture.table)
                    if p["kind"]=="bolt" else p for p in parts]
-            parts=[fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists)
+            parts=[self._fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists)
                    if p["kind"]=="nut" and perf_counter()<deadline else p for p in parts]
             def moved_nut(p):
                 evidence=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
@@ -148,13 +172,13 @@ class OfficialPerception:
             found=[p for p in parts if p["kind"]=="nut" and moved_nut(p)>=.45]
             if requested_nut and len(found)<max(1,minimum):
                 choices=[]
-                for p in nut_alternatives(masks,cameras,self.fixture,self.catalogue,deadline):
+                for p in self._nut_alternatives(masks,cameras,self.fixture,self.catalogue,deadline):
                     if perf_counter()>=deadline:break
                     if moved_nut(p)<.45:continue
                     if any(np.linalg.norm(q["pos"]-p["pos"])<.035 for q in found):continue
                     if minimum>1 and any(q["kind"]!="nut" and q["kind"] in obs["instruction"].lower()
                                          and np.linalg.norm(q["pos"]-p["pos"])<.035 for q in parts):continue
-                    p=fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists,recover=True)
+                    p=self._fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists,recover=True)
                     if p["edge_quality"]>.38:choices.append(p)
                     if len(choices)>=4:break
                 for nut in sorted(choices,key=lambda p:p["edge_quality"]+.25*p["score"],reverse=True):
@@ -184,8 +208,7 @@ class OfficialPerception:
         if (goal_pose=="home" and deadline-perf_counter()>1.2 and
                 np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02 and
                 any(word in obs["instruction"].lower() for word in ("bolt","nut"))):
-            from .official_changed_parts import changed_parts
-            changed_parts(self,parts,live,goal,masks,cameras,
+            self._changed_parts(self,parts,live,goal,masks,cameras,
                           rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]),deadline)
         parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
         for i,p in enumerate(parts):

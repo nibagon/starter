@@ -278,7 +278,7 @@ def choose_grasp(part, seat, pose, fixture, others, q_ref, turned=False):
         room0 = lying_room(g0)
         if room0 is not None and room0 < LYING_ROLL_BELOW:    # the open hand, square from above, would be on the block
             best = (room0, g0, part)
-            for deg in (20.0, -20.0, 35.0, -35.0, 50.0, -50.0):
+            for deg in (20.0, -20.0, 35.0, -35.0):             # (with 50 deg too, a finger met the table short of the grasp)
                 described = {**part, "roll": math.radians(deg)}
                 try:
                     g = plan_grasp(described, seat, pose, fixture)
@@ -591,7 +591,7 @@ def camera_over(point, depth=0.215):
     return out
 
 
-def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None):
+def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, home_first=False):
     """To the part with the pads pre-shaped, close, and note where the part sits in the hand.
     relook(obs) -> a better Grasp or None: asked once, with the hand at rest above the part (a second look).
     look: palm poses to take that look from when the grasp's own stand-off does not point the camera down."""
@@ -615,7 +615,9 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None):
     above = g.T_pick.copy()
     above[:3, 3] -= g.approach * g.retreat
     q_above = q_pick = None
-    for seed in _seeds(arm.target) + _seeds(kin.HOME_Q):
+    # (home_first: after a look from somewhere else, the arm takes the part in the configuration it would have had
+    # coming from the start pose, so that everything after the pick is as it was without the look)
+    for seed in (_seeds(kin.HOME_Q) + _seeds(arm.target) if home_first else _seeds(arm.target) + _seeds(kin.HOME_Q)):
         q_above = solve(above, seed, g.flip_ok)
         q_pick = None if q_above is None else solve(g.T_pick, q_above, g.flip_ok)
         need = ROLLED_CLEAR if getattr(g, "rolled", False) else 0.003   # (rolled, one finger is nearer the table than the model likes)
@@ -1134,16 +1136,18 @@ TIP_SINK = float(os.environ.get("RC_TIP_SINK", "0.005"))            # how far be
 # "hang": above the mouth the pads are loosened until the bolt slides down and hangs by its head between them. Hanging,
 # it is plumb whatever angle it was taken at and gives sideways; it is lowered in like that, the chamfer guiding its
 # tip, and let go with most of its shank in the hole. "off", "leaning" (bolts taken leaning) or "all".
-HANG = os.environ.get("RC_HANG", "off")                             # off for now: in a few layouts the way to the higher pose stops at a safety limit
+HANG = os.environ.get("RC_HANG", "auto")
 KNOCK_SPEED = float(os.environ.get("RC_KNOCK_SPEED", "0.5"))      # share of full speed while a standing M30 is pushed over
 PRESS_HEAD = os.environ.get("RC_PRESS", "0") == "1"                 # press a bolt's head down flat after it has dropped in
 PRESS_UP_TO = float(os.environ.get("RC_PRESS_UP_TO", "0.026"))      # bolts no thicker than this (the M30's head lies flat on the block anyway)
 PRESS_DEPTH = float(os.environ.get("RC_PRESS_DEPTH", "0.0015"))     # how far below the head's top the pads are asked to go
 PRESS_STEPS = int(os.environ.get("RC_PRESS_STEPS", "8"))
-HANG_FROM = float(os.environ.get("RC_HANG_FROM", "0.0"))            # only bolts at least this thick
+HANG_FROM = float(os.environ.get("RC_HANG_FROM", "0.020"))          # only bolts at least this thick (the M16 goes in carried from every start tried, and more exactly)
 HANG_SAFE = float(os.environ.get("RC_HANG_SAFE", "0.045"))          # room inside the safety limits a hang pose needs, at it and above it (with 0.018 and 0.03 the way there stalled)
 HANG_SAFE_LOW = float(os.environ.get("RC_HANG_SAFE_LOW", "0.014"))  # the same at the low pose
-HANG_WAY = float(os.environ.get("RC_HANG_WAY", "0.002"))            # the modelled clearance the whole way to a hang pose must keep
+HANG_SELF = float(os.environ.get("RC_HANG_SELF", "0.012"))          # the held bolt's modelled room from the arm itself at a hang pose
+HANG_SELF_WAY = float(os.environ.get("RC_HANG_SELF_WAY", "0.0"))    # and on the way to it
+HANG_WAY = float(os.environ.get("RC_HANG_WAY", "-1.0"))             # the modelled clearance the way to a hang pose must keep: not asked (the way's room inside the limits is, by WAY_ROOM)
 HANG_LOW = float(os.environ.get("RC_HANG_LOW", "0.004"))            # pads this far above the block at the low pose
 HANG_LOW_CLEAR = float(os.environ.get("RC_HANG_LOW_CLEAR", "-1.0"))    # the hand's modelled clearance from the block there: not asked (-1)
 HANG_DEPTH = float(os.environ.get("RC_HANG_DEPTH", "0.012"))        # the tip at least this far down the hole when the bolt is let go
@@ -1181,6 +1185,67 @@ def _tip_release(g, part, seat):
         return False
     # (an M30 taken leaning hangs 2-7 degrees off in the hand and fell in worse this way: it is carried down as before)
     return TIP_RELEASE == "all" or (TIP_RELEASE == "leaning" and g.kind == "bolt leaning" and part["diameter"] < 0.028)
+
+
+SEAT_FIRST = os.environ.get("RC_SEAT_FIRST", "1") == "1"          # look at the hole before taking a bolt whose grasp hides it on arrival
+SEAT_FIRST_FROM = float(os.environ.get("RC_SEAT_FIRST_FROM", "0.020"))   # bolts at least this thick (the M16 has gone in from every start tried)
+
+
+def look_at_seat(arm, world, seat_id, seat, fixture, others, log):
+    """Hand empty: the wrist camera straight above a seat, at rest, and ask the world where the seat is.
+    Returns the correction to its centre (x, y in metres, at most 6 mm) or None."""
+    point = np.array([seat["xy"][0], seat["xy"][1], seat["top_z"]])
+    best = None
+    for T_look in camera_over(point):
+        q, ok = kin.ik(T_look, arm.target)
+        if not ok or kin.safety_margin(q)[0] < 0.03:
+            continue
+        if clear.clearance(q, fixture, command=1.0, others=others)[0] < 0.02:
+            continue
+        cost = float(np.abs(q - arm.target).max())
+        if best is None or cost < best[0]:
+            best = (cost, q)
+    if best is None:
+        return None
+    free = lambda a, b: path_clear(a, b, fixture, command=1.0, others=others) > 0.015
+    ok = yield from travel(arm, route(arm.target, best[1], fixture, command=1.0, others=others), 1.0, tol=0.05, last_tol=0.004, settle=0.06, free=free)
+    obs = yield arm.hold(), 1.0
+    if not ok:
+        return None
+    xy = world.refine_seat(seat_id, obs)
+    if xy is None:
+        return None
+    d_ = np.asarray(xy, float)[:2] - np.asarray(seat["xy"], float)[:2]
+    if float(np.linalg.norm(d_)) >= 0.006:
+        return None
+    log(f"{seat_id} seen from above {d_[0] * 1000:+.1f}, {d_[1] * 1000:+.1f} mm from the first estimate at step {world.step()}")
+    return d_
+
+
+SURVEY_TURN = float(os.environ.get("RC_SURVEY_J1", "0.24"))        # rad on the shoulder pan from the start pose, for a look from the side
+
+
+def survey_look(arm, world, name, log):
+    """To the start pose with the shoulder turned a little, hand open and at rest, and ask the world to look at one
+    part again from there. Returns True when the world took a new pose for it."""
+    q = kin.HOME_Q.copy()
+    q[0] = float(np.clip(q[0] + SURVEY_TURN, kin.J1_RANGE[0] + 0.05, kin.J1_RANGE[1] - 0.05))
+    try:
+        fixture = world.fixture()
+    except Exception:
+        fixture = None
+    way = route(arm.target, q, fixture, command=1.0)
+    there = yield from travel(arm, way, 1.0, tol=0.05, last_tol=0.004, settle=0.05)
+    obs = None
+    for _ in range(3):
+        obs = yield arm.hold(), 1.0
+    if not there or float(np.abs(np.asarray(obs["joint_pos"], float) - q).max()) > 0.03:
+        return False
+    try:
+        return bool(world.survey(obs, name))
+    except Exception as exc:                                  # a failed look must not cost the job
+        log(f"{name}: the look from the side failed ({type(exc).__name__}: {exc})")
+        return False
 
 
 def release_options(g, part, seat, fixture):
@@ -1331,6 +1396,9 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
                     why, drop = "", None
                     if min(kin.safety_margin(q_over)[0], kin.safety_margin(q_rel)[0]) < HANG_SAFE:
                         why = "limits"
+                    elif min(clear.clearance(q_over, None, command=g.held, held=held)[0],
+                             clear.clearance(q_rel, None, command=g.held, held=held)[0]) < HANG_SELF:
+                        why = "own arm"                       # the bolt in the hand against the arm itself (and the table)
                     else:
                         why = "block"
                         for share in (1.0,):                      # all the way down (the model of the hand over the block is too cautious to ask)
@@ -1389,7 +1457,17 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
         return None if alt is None else (alt[1], alt[2])
 
     way = route(arm.target, q_over, fixture, command=g.held, held=held, others=others)
-    if WAY_ROOM > 0.0 and not tray and min(way_room(arm.target, way), way_room(q_over, [q_rel])) < WAY_ROOM:
+    def way_ok(w, q_o, q_r, m):
+        """Room inside the safety limits all along; for a hang pose also the held bolt clear of the arm itself."""
+        if min(way_room(arm.target, w), way_room(q_o, [q_r])) < WAY_ROOM:
+            return False
+        if m == "hang":
+            legs_ = [arm.target] + list(w)
+            if min(path_clear(a_, b_, None, command=g.held, held=held) for a_, b_ in zip(legs_[:-1], legs_[1:])) < HANG_SELF_WAY:
+                return False
+        return True
+
+    if WAY_ROOM > 0.0 and not tray and not way_ok(way, q_over, q_rel, mode):
         # the way to the cheapest pose comes too near a safety limit: the next that has room all along
         tried, had = 0, min(way_room(arm.target, way), way_room(q_over, [q_rel]))
         for cand in sorted(poses, key=lambda c: c[0]):
@@ -1399,7 +1477,7 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
                 continue                                      # the same pose over again
             tried += 1
             way2 = route(arm.target, cand[1], fixture, command=g.held, held=held, others=others)
-            if min(way_room(arm.target, way2), way_room(cand[1], [cand[2]])) >= WAY_ROOM:
+            if way_ok(way2, cand[1], cand[2], cand[5]):
                 _, q_over, q_rel, free, trip, mode, hang_drop = cand
                 way = way2
                 log(f"the way to the first pose came within {had * 1000:.0f} mm of a safety limit: another pose taken")
@@ -1754,6 +1832,17 @@ def _pass(arm, world, jobs, placed, log, hand):
             if status == "lay it down first" and prepared < 2:
                 prepared += 1
                 continue
+            if (isinstance(status, str) and status.startswith("failed: the grasp is out of reach") and not job.get("surveyed")
+                    and hasattr(world, "survey") and getattr(world, "can_survey", False)):
+                # refused before anything was touched: where the part was seen may be wrong. A look from the side
+                job["surveyed"] = True
+                got = yield from survey_look(arm, world, job["part"], log)
+                if got:
+                    log(f"{job['part']}: seen again from the turned shoulder; trying it again, at step {world.step()}")
+                    for key in ("laid", "staged", "relaid", "turned"):
+                        job.pop(key, None)
+                    prepared = 0
+                    continue
             if isinstance(status, str) and status.startswith("failed") and not job.get("again") and i + 1 < len(jobs):
                 # before the next job is begun (goals may have to be met in order): is the part back on the table?
                 job["again"] = True
@@ -1822,6 +1911,15 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
             if why is None:
                 return "lay it down first"
             log(f"{name}: {why}; trying it where it lies, at step {world.step()}")
+    if (SEAT_FIRST and g.kind == "bolt leaning" and seat["kind"] == "hole_vertical" and job.get("seat") and hasattr(world, "refine_seat")
+            and part["diameter"] >= SEAT_FIRST_FROM and "seat_shift" not in job):
+        job["seat_shift"] = None
+        shift_ = yield from look_at_seat(arm, world, job["seat"], seat, fixture, others, log)
+        if shift_ is not None:
+            job["seat_shift"] = [float(shift_[0]), float(shift_[1])]
+    if job.get("seat_shift"):                                 # the seat where it was seen from above
+        seat = dict(seat)
+        seat["xy"] = np.asarray(seat["xy"], float) + np.asarray(job["seat_shift"], float)
     hand[0] = g.open
     relook = None
     if hasattr(world, "refine") and world.wants_second_look(part, seat):
@@ -1831,7 +1929,7 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     look = None
     if relook is not None and part["shape"] == "nut" and abs(part["T"][2, 2]) < 0.5:
         look = camera_over(part["T"][:3, 3])              # a nut on edge is looked at from straight above first
-    status = yield from pick(arm, g, log, world.step, fixture, relook, others, look)
+    status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job))
     if status and g.kind == "bolt leaning" and "could not get to the part" in status and LEAN_TURN_RETRY:
         job["turned"] = not job.get("turned")                 # the other way the next time it is tried
     if (REACH_RESTAGE and status == "failed: the grasp is out of reach" and g.kind == "bolt lying" and seat["kind"] != "tray"
@@ -1868,7 +1966,7 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
         log(f"{name}: {why}; carrying it as it is, at step {world.step()}")
     if not status:
         reseat = None
-        if hasattr(world, "refine_seat") and job["seat"] and seat["kind"] in ("hole_vertical", "hex_pocket"):
+        if hasattr(world, "refine_seat") and job["seat"] and seat["kind"] in ("hole_vertical", "hex_pocket") and not job.get("seat_shift"):
             def reseat(obs, seat_id=job["seat"]):
                 return world.refine_seat(seat_id, obs)
         status = yield from place(arm, g, part, seat, fixture, log, world.step, others, reseat)

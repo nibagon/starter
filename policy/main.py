@@ -62,6 +62,7 @@ class World:
     def __init__(self, base, nut_yaw, seat_look=None, edge_look=None):
         self.base, self.nut_yaw, self.seat_look, self.edge_look = base, nut_yaw, seat_look, edge_look
         self.moved, self.again, self.packet, self.rebuild = {}, None, None, None
+        self.survey_fn = None
         self.step_index = 0
 
     def step(self):
@@ -122,6 +123,23 @@ class World:
 
     def seat(self, seat_id):
         return self.base.seat(seat_id)
+
+    @property
+    def can_survey(self):
+        return self.survey_fn is not None and self.packet is not None and self.rebuild is not None
+
+    def survey(self, obs, name):
+        """A second look at one part from the turned shoulder: True when perception took a new packet for it."""
+        raw = obs.get("raw")
+        if raw is None or not self.can_survey:
+            return False
+        better = self.survey_fn(raw, self.packet, failed_part=name)
+        if better is None:
+            return False
+        self.base, self.packet = self.rebuild(better), better
+        self.moved.pop(name, None)
+        print(f"[rc] {name}: a second look from the turned shoulder gave a new pose", flush=True)
+        return True
 
     def refine_seat(self, seat_id, obs):
         """The seat's centre (x, y in the base frame) from the wrist camera where the hand stands above it, or None."""
@@ -268,6 +286,7 @@ class RCPolicy(Policy):
         """The world and the jobs for a perception packet."""
         world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
         world.again, world.packet, world.rebuild = getattr(self.vision, "locate_again", None), packet, self.ControllerWorld
+        world.survey_fn = getattr(self.vision, "locate_surveyed", None) if SURVEY else None
         world.step_index = getattr(getattr(self, "world", None), "step_index", 0)
         self.world = world
         goals = packet.get("goals", [])
