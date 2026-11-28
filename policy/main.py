@@ -51,6 +51,10 @@ def rest(gripper: float = 1.0) -> dict[str, Any]:
     return {"type": "action_chunk", "actions": [hold(gripper) for _ in range(16)]}
 
 
+SURVEY = os.environ.get("RC_SURVEY", "1") == "1"                # a second look from a turned shoulder when the first look asks for one
+SURVEY_J1 = float(os.environ.get("RC_SURVEY_J1", "0.24"))       # rad on the shoulder pan from the start pose
+
+
 class World:
     """What the controller asks about the scene: the step-0 perception packet, plus a second look at a flat nut's
     angle from the wrist camera when the hand is above it (the first look can be off by a whole flat)."""
@@ -220,21 +224,61 @@ class RCPolicy(Policy):
         self.arm = self.motion.Arm()
         self.skill, self.status, self.last_grip = None, "", 1.0
         packet = self.vision.observe(obs)
+        print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}", flush=True)
+        survey = getattr(self.vision, "locate_surveyed", None)
+        offsets = packet.get("survey_poses") or ([SURVEY_J1] if packet.get("survey") else [])
+        if SURVEY and survey is not None and offsets:
+            self.world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
+            self.skill = self._surveyed(packet, survey, [float(o) for o in offsets][:2], t0)
+            self.action = next(self.skill)
+            return
+        jobs, world = self._plan(packet, t0)
+        if jobs:
+            self.skill = self.skills.run_jobs(self.arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True))
+            self.action = next(self.skill)
+
+    def _surveyed(self, packet, survey, offsets, t0):
+        """Look again from the start pose turned a little about the shoulder (hand empty), keep what that look gives
+        if the perception accepts it, then do the jobs."""
+        kin, arm = self.kin, self.arm
+        for off in offsets:
+            q = kin.HOME_Q.copy()
+            q[0] = float(np.clip(q[0] + off, kin.J1_RANGE[0] + 0.05, kin.J1_RANGE[1] - 0.05))
+            there = yield from self.skills.move(arm, q, 1.0, tol=0.004, settle=0.05, max_steps=40)
+            seen = None
+            for _ in range(3):
+                seen = yield arm.hold(), 1.0
+            if not there:
+                continue
+            try:
+                better = survey(seen["raw"], packet)
+            except Exception as exc:  # a failed look must not cost the repetition
+                print(f"[rc] survey look failed: {type(exc).__name__}: {exc}", flush=True)
+                better = None
+            if better is not None:
+                packet = better
+                print(f"[rc] second look from the shoulder turned {off:+.2f} rad used at step {self.world.step_index}", flush=True)
+                break
+        jobs, world = self._plan(packet, t0)
+        if not jobs:
+            return "nothing to do"
+        return (yield from self.skills.run_jobs(arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True)))
+
+    def _plan(self, packet, t0):
+        """The world and the jobs for a perception packet."""
         world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
         world.again, world.packet, world.rebuild = getattr(self.vision, "locate_again", None), packet, self.ControllerWorld
+        world.step_index = getattr(getattr(self, "world", None), "step_index", 0)
         self.world = world
         goals = packet.get("goals", [])
         # one job per goal, in the order perception read from the instruction: a part into a seat, optionally "on"
         # another part (a bolt through a washer, a washer over a standing bolt) or in a required pose (standing)
         jobs = [{"part": g["part"], "seat": g.get("seat") or "", "on": g.get("on") or "", "pose": g.get("pose") or ""}
                 for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]
-        print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}", flush=True)
         print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; "
               f"jobs {[(j['part'], j['seat'] or 'on ' + j['on'], j['pose']) for j in jobs]}; "
               f"unresolved {packet.get('unresolved')}; perception {time.perf_counter() - t0:.2f} s", flush=True)
-        if jobs:
-            self.skill = self.skills.run_jobs(self.arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True))
-            self.action = next(self.skill)
+        return jobs, world
 
     def act(self, obs: dict[str, Any]) -> dict[str, Any]:
         try:

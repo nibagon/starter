@@ -37,6 +37,11 @@ def decode(value):
 
 
 class OfficialPerception:
+    def locate_surveyed(self,obs,packet,*,failed_part=None,budget_seconds=8.):
+        """Check an empty-hand survey. An explicitly rejected first grasp may name its actor."""
+        from .official_survey import locate
+        return locate(self,obs,packet,budget_seconds,failed_part)
+
     def locate_again(self,obs,expected,*,budget_seconds=5.):
         """Check original part identities against a fresh HOME_Q photograph in this episode."""
         from .official_reinspection import locate_again
@@ -74,11 +79,21 @@ class OfficialPerception:
             packet=self._observe(obs,start,start+budget_seconds)
             # Reject invalid numeric geometry before it can enter the arm's planners.
             json.dumps(packet,allow_nan=False)
-            return packet
+            return self._survey_packet(obs,packet)
         except (ValueError,TypeError,KeyError,IndexError,ArithmeticError,MemoryError,np.linalg.LinAlgError,cv2.error) as exc:
             self.side_cameras={}
-            return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,unresolved=[f"observation unavailable ({type(exc).__name__})"],
-                        seconds=perf_counter()-start)
+            return self._survey_packet(obs,dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,
+                        unresolved=[f"observation unavailable ({type(exc).__name__})"],seconds=perf_counter()-start))
+
+    def _survey_packet(self,obs,packet):
+        from .official_survey import requested
+        serial=getattr(self,"_survey_serial",0)+1
+        self._survey_serial=serial
+        needed=requested(packet)
+        home=dict(images={"wrist":obs["images"]["wrist"]},proprio=obs["proprio"],goal=obs.get("goal")) if "wrist" in obs.get("images",{}) and "proprio" in obs else None
+        self._survey_context=(serial,obs.get("goal"),obs.get("instruction",""),home)
+        packet.update(survey=needed,survey_id=serial)
+        return packet
 
     def _observe(self,obs,start,deadline):
         def exhausted():
