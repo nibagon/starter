@@ -269,10 +269,39 @@ def estimate_parts(masks,cameras,fixture,catalogue,refine=False):
                 p=fit_anchor(j,item,kind,lists,cameras,catalogue.bank[kind],fixture.table)
                 if p is not None and p["score"]>.26 and (p["views"]>=2 or p["overlap"]>.69):
                     proposals.append(p)
+    # A truncated contour can fit a smaller catalogue bolt in isolation. Compare
+    # its *visible* pixels to independently triangulated silhouettes in that view.
+    confirmed=[p for p in proposals if p["views"]>=2]
+    def duplicate_fragment(p):
+        if p["views"]!=1:return False
+        j=next(i for i,ref in enumerate(p["refs"]) if ref>=0)
+        obs=lists[j][p["refs"][j]]
+        x,y,r,b=obs["box"]
+        if x>1 and y>1 and r<639 and b<359:return False
+        for q in confirmed:
+            if q["kind"]!=p["kind"] or q["overlap"]<.60:continue
+            points,sections=shape(catalogue.specs[q["catalogue"]])
+            uv=view_pixels(cameras[j],points@q["rot"].T+q["pos"])
+            if pair_iou(uv,sections,obs)>.50:return True
+        return False
     selected=[]
     for p in sorted(proposals,key=lambda v:-v["score"]):
+        if duplicate_fragment(p):continue
         if any(any(a>=0 and a==b for a,b in zip(p["refs"],s["refs"])) or
                np.linalg.norm(p["pos"]-s["pos"])<.018 for s in selected):
             continue
         selected.append(refine_part(p,lists,cameras,catalogue.specs[p["catalogue"]],fixture.table) if refine else p)
     return selected
+
+
+def nut_alternatives(masks,cameras,fixture,catalogue):
+    """Revisit side-view components with ambiguous forest votes when a requested nut is missing."""
+    lists=component_lists(masks,cameras,fixture)
+    choices=[]
+    for j in (2,1,0):
+        for item in lists[j]:
+            if not (15<=item["area"] and item["span"]<100 and item["vote"][1]>.035):continue
+            p=fit_anchor(j,item,"nut",lists,cameras,catalogue.bank["nut"],fixture.table)
+            if p and p["overlap"]>.50 and p["score"]>.23:
+                choices.append(p)
+    return sorted(choices,key=lambda p:-p["score"])

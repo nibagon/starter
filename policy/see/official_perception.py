@@ -9,9 +9,11 @@ import cv2
 import numpy as np
 
 from .official_fixture import Camera, Fixture, fit_pose, register_side, rigid, wrist
-from .official_grounding import ground, seat_packets
+from .official_grounding import disappeared, ground, seat_packets
 from .official_masks import PartMasks
-from .official_parts import Catalogue, estimate_parts, refine_flat_washer, work_roi, yaw_rot
+from .official_washer import moved_washer
+from .official_nut_pose import edge_maps, fit_nut
+from .official_parts import Catalogue, estimate_parts, nut_alternatives, refine_flat_washer, work_roi, yaw_rot
 
 CAMERAS=("wrist","left","right")
 
@@ -29,8 +31,12 @@ class OfficialPerception:
         assets,weights=Path(assets),Path(weights)
         self.fixture=Fixture(assets)
         self.catalogue=Catalogue(assets)
-        path=weights/"masks.xml"
         meta=json.loads((weights/"manifest.json").read_text())
+        path=weights/meta.get("file","masks.xml.gz")
+        if path.name not in ("masks.xml","masks.xml.gz") or path.parent!=weights:
+            raise ValueError("Unknown mask model file")
+        if not path.is_file():
+            path=weights/("masks.xml" if path.name.endswith(".gz") else "masks.xml.gz")
         if hashlib.sha256(path.read_bytes()).hexdigest()!=meta["sha256"]:
             raise ValueError("Part-mask weights do not match their manifest")
         self.masks=PartMasks(path)
@@ -56,6 +62,27 @@ class OfficialPerception:
         masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
         goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
         parts=estimate_parts(masks,cameras,self.fixture,self.catalogue,refine=True)
+        requested_nut="nut" in obs["instruction"].lower()
+        if requested_nut or any(p["kind"]=="nut" for p in parts):
+            edges=edge_maps(live)
+            parts=[fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table)
+                   if p["kind"]=="nut" else p for p in parts]
+            if requested_nut and not any(p["kind"]=="nut" for p in parts):
+                choices=[]
+                for p in nut_alternatives(masks,cameras,self.fixture,self.catalogue):
+                    if any(q["score"]>.53 and np.linalg.norm(p["pos"]-q["pos"])<.035 for q in parts):continue
+                    change=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
+                    if max((x for x in change if x is not None),default=0.)<.45:continue
+                    p=fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table)
+                    if p["edge_quality"]>.38:choices.append(p)
+                    if len(choices)>=4:break
+                if choices:
+                    nut=max(choices,key=lambda p:p["edge_quality"]+.25*p["score"])
+                    parts=[p for p in parts if not any(i>=0 and i==j for i,j in zip(p["refs"],nut["refs"]))]+[nut]
+        if "washer" in obs["instruction"].lower() and not any(p["kind"]=="washer" for p in parts):
+            ring=moved_washer(live,goal,cameras,pose,self.fixture.table,self.catalogue)
+            if ring is not None:
+                parts=[p for p in parts if np.linalg.norm(p["pos"]-ring["pos"])>.018]+[ring]
         parts=[refine_flat_washer(p,self.catalogue.specs[p["catalogue"]],live[0],camera,self.fixture.table) for p in parts]
         parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
         for i,p in enumerate(parts):
@@ -75,7 +102,11 @@ class OfficialPerception:
             if p["views"]<2 or p["overlap"]<.65:uncertain.append("position")
             if p["kind"]=="bolt" and (p["axis_margin"] is None or p["axis_margin"]<.012):
                 uncertain.append("directed_axis")
-            if p["kind"]=="nut":uncertain.append("flat_yaw")
+            if p["kind"]=="nut":
+                if abs(R[2,2])>.8:uncertain.append("flat_yaw")
+                else:
+                    out["support_flat_normal_base"]=[0.,0.,-1.]
+                    out["support_flat_normal_local"]=(-R[2]).tolist()
             if p["kind"]=="washer":uncertain.append("yaw_unobservable")
             out.update(index=i,T_base_part=rigid(R,pos).tolist(),axis_base=axis.tolist(),
                        confidence=dict(silhouette_iou=p["overlap"],axis_margin=p["axis_margin"]),uncertain=uncertain)

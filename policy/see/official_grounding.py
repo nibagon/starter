@@ -109,15 +109,19 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
         def rank(p):
             peer_sizes=[size(q) for q in candidates]
             metric=0.
+            named=re.search(r"\bm(\d+)(?:x\d+)?\s+"+kind+r"\b|\b"+kind+r"\s+m(\d+)\b",phrase)
+            if named:
+                thread=next(x for x in named.groups() if x)
+                if re.search(r"_m"+thread+r"(?:x|$)",p["catalogue"]):metric+=3.
             if re.search(r"small|short|little",phrase):metric += 2. if size(p)==min(peer_sizes) else 0.
             if re.search(r"larg|long|big",phrase):metric += 2. if size(p)==max(peer_sizes) else 0.
             if re.search(r"near|clos",phrase):
-                origin=seats["tray"]["centre_base"][:2] if "tray" in phrase else [0,0]
+                origin=seats["tray"]["centre_base"][:2] if re.search(r"(?:near\w*|clos\w*)\s+(?:to\s+)?(?:the\s+)?tray",phrase) else [0,0]
                 d=[np.linalg.norm(q["pos"][:2]-origin) for q in candidates]
                 metric+=2. if np.linalg.norm(p["pos"][:2]-origin)<=min(d)+.002 else 0.
-            shifts=[disappeared(p,current_cameras[i],current_masks[i],goal_masks[i]) for i in (1,2)]
+            shifts=[disappeared(p,current_cameras[i],current_masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
             visible=[x for x in shifts if x is not None]
-            return metric+max(visible,default=0.)+.15*p["score"]
+            return metric+(np.mean(visible) if visible else 0.)+.65*p["score"]+.15*min(2,p["views"]-1)
         part=max(candidates,key=rank)
         item=dict(part=part["id"],seat=None,on=None,pose=None,clause=phrase)
         if washer_on:
@@ -134,9 +138,11 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
             def seat_score(s):
                 if family=="tray":return 1.
                 bonus=0.
+                named=re.search(r"\bm(\d+)\s+(?:hex\s+)?(?:bore|hole|pocket)\b",phrase)
+                if named and s.get("intended_size")=="m"+named.group(1):bonus+=3.
                 if kind in ("nut","bolt"):
                     ms=re.search(r"_m(\d+)",part["catalogue"])
-                    if ms and s.get("intended_size")=="m"+ms.group(1):bonus=1.1
+                    if ms and s.get("intended_size")=="m"+ms.group(1):bonus+=1.1
                 return bonus+goal_evidence(part,s,goal_masks,goal_cameras)
             picked=max(search,key=seat_score)
             item["seat"]=picked["id"]
