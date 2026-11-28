@@ -58,7 +58,7 @@ def load(path: str):
 @app.function(gpu="H100", cpu=16, memory=65536, timeout=8 * 3600, volumes={"/data": data, "/runs": runs})
 def train(run: str = "v1", name: str = "ft1", epochs: float = 2.0, lr: float = 2e-5, batch: int = 16,
           max_steps: int = 0, init: str = "") -> dict:
-    import math, random, time
+    import math, time
     import torch
     from PIL import Image
     from vlm_common import messages
@@ -93,22 +93,17 @@ def train(run: str = "v1", name: str = "ft1", epochs: float = 2.0, lr: float = 2
     warm = min(200, total // 10)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1.0, (s + 1) / max(1, warm)) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / max(1, total)))))
-    loader_rng = random.Random(0)
-    order: list[dict] = []
+    loader = torch.utils.data.DataLoader(rows, batch_size=batch, shuffle=True, drop_last=True, num_workers=14,
+                                         collate_fn=collate, persistent_workers=True, prefetch_factor=4)
     t0, step = time.time(), 0
-    from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(4)
 
-    def next_batch():
-        nonlocal order
-        if len(order) < batch:
-            order = rows[:]; loader_rng.shuffle(order)
-        b, order = order[:batch], order[batch:]
-        return pool.submit(collate, b)
+    def batches():
+        while True:
+            yield from loader
 
-    fut = next_batch()
+    it = batches()
     while step < total:
-        enc = fut.result(); fut = next_batch()
+        enc = next(it)
         enc = {k: v.cuda() for k, v in enc.items()}
         with torch.autocast("cuda", dtype=torch.bfloat16):
             loss = model(**enc).loss
