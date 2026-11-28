@@ -10,6 +10,7 @@ model snapshot (/weights/yolo_pose). No network; ultralytics writes its settings
 from __future__ import annotations
 
 import os
+import re
 import time
 import traceback
 from pathlib import Path
@@ -24,6 +25,9 @@ except ImportError:  # local runs outside the image
         pass
 
 HERE = Path(__file__).resolve().parent
+
+
+ORDERED = re.compile(r"\b(then|after|afterwards|before|first|finally|next)\b", re.I)
 
 
 def weights_dir() -> Path:
@@ -177,8 +181,12 @@ class RCPolicy(Policy):
         # another part (a bolt through a washer, a washer over a standing bolt) or in a required pose (standing)
         jobs = [{"part": g["part"], "seat": g.get("seat") or "", "on": g.get("on") or "", "pose": g.get("pose") or ""}
                 for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]
+        if not ORDERED.search(obs.get("instruction") or ""):
+            # unordered: holes first, since a nut already in its pocket crowds the fingers at a neighbouring hole
+            kinds = {k: v.get("kind") for k, v in (packet.get("seats") or {}).items()}
+            jobs.sort(key=lambda j: kinds.get(j["seat"]) == "hex_pocket")
         print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}", flush=True)
-        print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; "
+        print(f"[rc] saw {[(p['id'], p['catalogue'], [round(float(r[3]), 3) for r in p['T_base_part'][:3]] if 'T_base_part' in p else None) for p in packet.get('parts', [])]}; "
               f"jobs {[(j['part'], j['seat'] or 'on ' + j['on'], j['pose']) for j in jobs]}; "
               f"unresolved {packet.get('unresolved')}; perception {time.perf_counter() - t0:.2f} s", flush=True)
         if jobs:
