@@ -182,7 +182,8 @@ class YoloPerception:
                 n = kp[0] - kp[1]
                 if np.linalg.norm(n) > 0.3 * spec["thickness"] and abs(n[2]) / np.linalg.norm(n) < 0.6:
                     n[2] = 0.0; n /= np.linalg.norm(n)   # on edge: face normal horizontal
-                    R = np.c_[np.cross([0, 0, 1.0], n), [0, 0, 1.0], n]
+                    up = np.array([0, 0, 1.0])   # resting on a flat: one flat normal (local +x) points straight up
+                    R = np.c_[up, np.cross(n, up), n]
                     pos = np.r_[centre[:2], self.fixture.table + spec["outer_diameter" if kind == "washer" else "across_flats"] / 2]
             if R[2, 2] > 0.9:
                 pos = np.r_[centre[:2], self.fixture.table + spec["thickness"] / 2]
