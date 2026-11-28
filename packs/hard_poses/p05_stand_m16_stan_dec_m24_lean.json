@@ -1,0 +1,73 @@
+{
+ "task_id": "p05_stand_m16_stan_dec_m24_lean",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Stand the smaller bolt on its head in the tray.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.8558,
+     0.0128
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  },
+  {
+   "id": "d",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.6595,
+     -0.0831
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "leaning"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "tray",
+   "pose": "standing"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "d",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30",
+    "tray"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  }
+ ]
+}

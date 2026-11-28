@@ -1,0 +1,68 @@
+{
+  "task_id": "x_medium_bolt_large_bore",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "1",
+  "instructions": [
+    "Insert the medium bolt into the largest hole."
+  ],
+  "parts": [
+    {
+      "id": "middle",
+      "part": "bolt_m24x70",
+      "spawn": {
+        "xy": [
+          0.7,
+          -0.18
+        ],
+        "jitter": [
+          0.018,
+          0.018
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 70,
+        "pose": "lying"
+      }
+    },
+    {
+      "id": "small",
+      "part": "bolt_m16x50",
+      "spawn": {
+        "xy": [
+          0.72,
+          -0.36
+        ],
+        "jitter": [
+          0.018,
+          0.018
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 70,
+        "pose": "lying"
+      }
+    },
+    {
+      "id": "large",
+      "part": "bolt_m30x100",
+      "spawn": {
+        "xy": [
+          0.87,
+          -0.25
+        ],
+        "jitter": [
+          0.018,
+          0.018
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 70,
+        "pose": "lying"
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "middle",
+      "seat": "bore_m30"
+    }
+  ]
+}

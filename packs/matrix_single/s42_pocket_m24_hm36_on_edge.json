@@ -1,0 +1,34 @@
+{
+ "task_id": "s42_pocket_m24_hm36_on_edge",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Seat the nut in the largest hex pocket."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "on_edge"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "hex_m36"
+  }
+ ],
+ "ordered": false
+}

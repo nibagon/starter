@@ -1,0 +1,57 @@
+{
+  "task_id": "local_bolt_through_ring",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "4",
+  "instructions": [
+    "Place the washer over the M16 bore, then insert the bolt through the washer into that bore."
+  ],
+  "parts": [
+    {
+      "id": "ring",
+      "part": "washer_m20",
+      "spawn": {
+        "xy": [
+          0.7,
+          -0.18
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    },
+    {
+      "id": "short",
+      "part": "bolt_m16x50",
+      "spawn": {
+        "xy": [
+          0.72,
+          -0.36
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "ring",
+      "seat": "bore_m16"
+    },
+    {
+      "part": "short",
+      "seat": "bore_m16",
+      "on": "ring"
+    }
+  ],
+  "ordered": true
+}

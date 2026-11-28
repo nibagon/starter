@@ -1,0 +1,49 @@
+{
+ "task_id": "m38_washerm20_on_b16",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Slip the washer over the standing bolt so that it rests on the bolt's head.",
+ "parts": [
+  {
+   "id": "w",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.6961,
+     -0.046
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "s",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.5071,
+     -0.0466
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "w",
+   "on": "s"
+  }
+ ],
+ "ordered": false
+}

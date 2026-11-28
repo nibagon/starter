@@ -1,0 +1,118 @@
+{
+ "task_id": "c05_two_bolts_tray_one_decoy",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the smallest bolt and the largest bolt in the tray.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.473,
+     -0.0011
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.6733,
+     -0.1385
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "c",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.4999,
+     -0.2644
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "n",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7819,
+     -0.0438
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "a",
+   "seat": "tray"
+  },
+  {
+   "part": "c",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "b",
+   "not_in": [
+    "tray",
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  },
+  {
+   "part": "n",
+   "not_in": [
+    "tray",
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

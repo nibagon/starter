@@ -1,0 +1,106 @@
+{
+ "task_id": "e_q52_through_on_bolt_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Place the smaller washer over the smallest hole and insert the smaller bolt through it into that hole, then slip the larger washer over the standing larger bolt.",
+ "parts": [
+  {
+   "id": "aw",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.7283,
+     -0.0756
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "ax",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.5008,
+     -0.2272
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bw",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.5838,
+     -0.0756
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bs",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.8776,
+     -0.0043
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "aw",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "ax",
+   "seat": "bore_m16",
+   "on": "aw"
+  },
+  {
+   "part": "bw",
+   "on": "bs"
+  }
+ ],
+ "ordered": true,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  },
+  {
+   "part": "nut_m12"
+  }
+ ]
+}

@@ -1,0 +1,55 @@
+{
+ "task_id": "d30_pocket_ring",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Seat the nut in the smallest hex pocket, then lay the washer flat over the smallest hole."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "on_edge"
+   }
+  },
+  {
+   "id": "p1",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "hex_m24"
+  },
+  {
+   "part": "p1",
+   "seat": "bore_m16"
+  }
+ ],
+ "ordered": true
+}

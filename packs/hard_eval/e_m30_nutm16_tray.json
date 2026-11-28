@@ -1,0 +1,46 @@
+{
+ "task_id": "e_m30_nutm16_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the nut in the tray.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "nut_m16",
+   "spawn": {
+    "xy": [
+     0.6657,
+     -0.0257
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  },
+  {
+   "part": "washer_m12"
+  }
+ ]
+}

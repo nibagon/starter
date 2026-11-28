@@ -1,0 +1,34 @@
+{
+ "task_id": "s02_tray_m16x50_tray_leaning",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Put the bolt in the tray."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "leaning"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false
+}

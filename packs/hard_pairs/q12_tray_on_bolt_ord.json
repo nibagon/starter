@@ -1,0 +1,70 @@
+{
+ "task_id": "q12_tray_on_bolt_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the nut in the tray, then slip the washer over the standing bolt.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7237,
+     -0.0958
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bw",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.573,
+     -0.0413
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bs",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.9373,
+     -0.0306
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray"
+  },
+  {
+   "part": "bw",
+   "on": "bs"
+  }
+ ],
+ "ordered": true
+}

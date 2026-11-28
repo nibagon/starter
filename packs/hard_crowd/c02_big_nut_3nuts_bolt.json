@@ -1,0 +1,120 @@
+{
+ "task_id": "c02_big_nut_3nuts_bolt",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat the largest nut in the hex pocket that matches its size.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.811,
+     -0.0957
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.7619,
+     -0.2224
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "c",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.5582,
+     -0.0668
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "k",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.6916,
+     -0.0715
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "c",
+   "seat": "hex_m36"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "a",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  },
+  {
+   "part": "b",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  },
+  {
+   "part": "k",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

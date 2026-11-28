@@ -1,0 +1,61 @@
+{
+ "task_id": "s41d_pocket_m24_hm36_lying",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Seat the smaller nut in the largest hex pocket."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "decoy",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "hex_m36"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "decoy",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,76 @@
+{
+ "task_id": "q22_stand_through_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Stand the larger bolt on its head in the tray, then place the washer over the smallest hole and insert the smaller bolt through it into that hole.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.6568,
+     -0.0885
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bw",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.4897,
+     -0.0256
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.8787,
+     0.0181
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray",
+   "pose": "standing"
+  },
+  {
+   "part": "bw",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m16",
+   "on": "bw"
+  }
+ ],
+ "ordered": true
+}

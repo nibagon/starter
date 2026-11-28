@@ -1,0 +1,70 @@
+{
+ "task_id": "q49_on_bolt_ring_free",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Slip the smaller washer over the standing bolt and lay the washer flat over the largest hole.",
+ "parts": [
+  {
+   "id": "aw",
+   "part": "washer_m16",
+   "spawn": {
+    "xy": [
+     0.9406,
+     -0.0173
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "as",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.5899,
+     -0.0756
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.7233,
+     -0.0504
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "aw",
+   "on": "as"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m30"
+  }
+ ],
+ "ordered": false
+}

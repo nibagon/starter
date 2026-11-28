@@ -1,0 +1,70 @@
+{
+ "task_id": "q35_on_bolt_hole_free",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Slip the washer over the standing larger bolt and insert the smaller bolt into the hole that matches its size.",
+ "parts": [
+  {
+   "id": "aw",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.722,
+     -0.053
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "as",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.9446,
+     -0.0123
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.5451,
+     -0.0796
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "aw",
+   "on": "as"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m24"
+  }
+ ],
+ "ordered": false
+}

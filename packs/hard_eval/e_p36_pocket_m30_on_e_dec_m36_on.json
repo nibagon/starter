@@ -1,0 +1,71 @@
+{
+ "task_id": "e_p36_pocket_m30_on_e_dec_m36_on",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat the smaller nut in the hex pocket that matches its size.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.4739,
+     -0.021
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "on_edge"
+   }
+  },
+  {
+   "id": "d",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.6884,
+     -0.0553
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "on_edge"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "hex_m30"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "d",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

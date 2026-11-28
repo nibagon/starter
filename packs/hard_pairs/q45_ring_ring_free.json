@@ -1,0 +1,53 @@
+{
+ "task_id": "q45_ring_ring_free",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Lay the smaller washer flat over the smallest hole and lay the washer flat over the largest hole.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.6304,
+     -0.0336
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.8058,
+     -0.0485
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m30"
+  }
+ ],
+ "ordered": false
+}

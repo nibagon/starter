@@ -1,0 +1,46 @@
+{
+ "task_id": "e_m34_washerm20_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the washer in the tray.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.6631,
+     -0.0308
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  },
+  {
+   "part": "nut_m12"
+  }
+ ]
+}

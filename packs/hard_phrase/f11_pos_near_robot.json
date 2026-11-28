@@ -1,0 +1,67 @@
+{
+ "task_id": "f11_pos_near_robot",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Insert the smaller bolt into the hole that matches its size.",
+  {
+   "text": "Insert the bolt closest to the robot into the hole that matches its size.",
+   "when": [
+    "nearest:s:robot"
+   ]
+  }
+ ],
+ "parts": [
+  {
+   "id": "s",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.4775,
+     0.0668
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "l",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.8649,
+     0.1404
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "s",
+   "seat": "bore_m16"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "l",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ]
+}

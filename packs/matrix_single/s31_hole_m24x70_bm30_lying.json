@@ -1,0 +1,34 @@
+{
+ "task_id": "s31_hole_m24x70_bm30_lying",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Insert the bolt into the largest hole."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "bore_m30"
+  }
+ ],
+ "ordered": false
+}

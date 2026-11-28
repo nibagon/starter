@@ -1,0 +1,116 @@
+{
+ "task_id": "c11_far_side_parts",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Insert the smaller bolt into its matching hole and lay the washer flat over the middle hole.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.9202,
+     -0.0219
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.8795,
+     0.1378
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "w",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.8345,
+     0.351
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "n",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.8013,
+     -0.0615
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "a",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "w",
+   "seat": "bore_m24"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "b",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  },
+  {
+   "part": "n",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

@@ -1,0 +1,51 @@
+{
+ "task_id": "s62_on_bolt_m33_m24x70_lying",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Slip the washer over the standing bolt so that it rests on the bolt's head."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "s0",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "on": "s0"
+  }
+ ],
+ "ordered": false
+}

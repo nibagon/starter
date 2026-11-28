@@ -1,0 +1,53 @@
+{
+ "task_id": "q28_hole_pocket_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Insert the bolt into the hole that matches its size, then seat the nut in the hex pocket that matches its size.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.7729,
+     -0.0543
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.6196,
+     -0.0433
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "bore_m24"
+  },
+  {
+   "part": "bx",
+   "seat": "hex_m24"
+  }
+ ],
+ "ordered": true
+}

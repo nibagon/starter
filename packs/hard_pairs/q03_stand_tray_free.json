@@ -1,0 +1,54 @@
+{
+ "task_id": "q03_stand_tray_free",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Stand the bolt on its head in the tray and put the nut in the tray.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.6694,
+     -0.0735
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.5038,
+     -0.0456
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray",
+   "pose": "standing"
+  },
+  {
+   "part": "bx",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false
+}

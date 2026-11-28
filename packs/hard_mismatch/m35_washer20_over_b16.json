@@ -1,0 +1,32 @@
+{
+ "task_id": "m35_washer20_over_b16",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Lay the washer flat over the smallest hole.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.6639,
+     -0.0286
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "bore_m16"
+  }
+ ],
+ "ordered": false
+}

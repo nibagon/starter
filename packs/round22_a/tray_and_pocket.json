@@ -1,0 +1,55 @@
+{
+  "task_id": "local_tray_and_pocket",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "3",
+  "instructions": [
+    "Drop the washer into the tray and seat the nut in its matching hex pocket."
+  ],
+  "parts": [
+    {
+      "id": "ring",
+      "part": "washer_m33",
+      "spawn": {
+        "xy": [
+          0.7,
+          -0.18
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    },
+    {
+      "id": "other",
+      "part": "nut_m30",
+      "spawn": {
+        "xy": [
+          0.72,
+          -0.36
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "ring",
+      "seat": "tray"
+    },
+    {
+      "part": "other",
+      "seat": "hex_m30"
+    }
+  ]
+}

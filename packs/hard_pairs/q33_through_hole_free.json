@@ -1,0 +1,75 @@
+{
+ "task_id": "q33_through_hole_free",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Place the washer over the smallest hole and insert the smaller bolt through it into that hole and insert the larger bolt into the hole that matches its size.",
+ "parts": [
+  {
+   "id": "aw",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.6301,
+     -0.0311
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "ax",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.4887,
+     -0.1188
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.8703,
+     0.0136
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "aw",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "ax",
+   "seat": "bore_m16",
+   "on": "aw"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m24"
+  }
+ ],
+ "ordered": true
+}

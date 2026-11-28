@@ -1,0 +1,59 @@
+{
+ "task_id": "f13x_pos_far_robot_only",
+ "kind": "tabletop",
+ "visibility": "public",
+ "parts": [
+  {
+   "id": "s",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.8572,
+     0.1617
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "l",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.4619,
+     0.1829
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "s",
+   "seat": "bore_m16"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "l",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "instruction": "Insert the bolt farthest from the robot into the hole that matches its size."
+}

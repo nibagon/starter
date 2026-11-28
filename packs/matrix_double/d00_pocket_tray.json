@@ -1,0 +1,55 @@
+{
+ "task_id": "d00_pocket_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Seat the nut in the middle hex pocket, then put the bolt in the tray."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "on_edge"
+   }
+  },
+  {
+   "id": "p1",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "leaning"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "hex_m30"
+  },
+  {
+   "part": "p1",
+   "seat": "tray"
+  }
+ ],
+ "ordered": true
+}

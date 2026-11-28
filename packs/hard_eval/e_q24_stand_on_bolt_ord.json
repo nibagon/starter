@@ -1,0 +1,85 @@
+{
+ "task_id": "e_q24_stand_on_bolt_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Stand the larger bolt on its head in the tray, then slip the washer over the standing smaller bolt.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.6353,
+     -0.1432
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bw",
+   "part": "washer_m16",
+   "spawn": {
+    "xy": [
+     0.7267,
+     -0.0319
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bs",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.8934,
+     -0.0183
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray",
+   "pose": "standing"
+  },
+  {
+   "part": "bw",
+   "on": "bs"
+  }
+ ],
+ "ordered": true,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  },
+  {
+   "part": "nut_m12"
+  }
+ ]
+}

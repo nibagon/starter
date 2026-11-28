@@ -1,0 +1,53 @@
+{
+ "task_id": "q39_ring_pocket_free",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Lay the washer flat over the largest hole and seat the nut in the hex pocket that matches its size.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.8513,
+     -0.0115
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.5729,
+     -0.0315
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "bore_m30"
+  },
+  {
+   "part": "bx",
+   "seat": "hex_m24"
+  }
+ ],
+ "ordered": false
+}

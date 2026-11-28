@@ -1,0 +1,71 @@
+{
+ "task_id": "p22_hole_m30_lean_dec_m16_stan",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Insert the larger bolt into the hole that matches its size.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.6876,
+     -0.1118
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "leaning"
+   }
+  },
+  {
+   "id": "d",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.5223,
+     -0.0708
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "bore_m30"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "d",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  }
+ ]
+}

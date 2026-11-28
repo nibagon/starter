@@ -1,0 +1,55 @@
+{
+ "task_id": "d36_tray_hole",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Put the nut in the tray and insert the bolt into the smallest hole."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "on_edge"
+   }
+  },
+  {
+   "id": "p1",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "leaning"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "tray"
+  },
+  {
+   "part": "p1",
+   "seat": "bore_m16"
+  }
+ ],
+ "ordered": false
+}

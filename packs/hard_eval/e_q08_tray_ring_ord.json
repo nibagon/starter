@@ -1,0 +1,53 @@
+{
+ "task_id": "e_q08_tray_ring_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the nut in the tray, then lay the washer flat over the largest hole.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.8075,
+     -0.0529
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.6052,
+     -0.0473
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m30"
+  }
+ ],
+ "ordered": true
+}

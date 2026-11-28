@@ -1,0 +1,56 @@
+{
+ "task_id": "d18_stand_hole",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Stand the larger bolt on its head in the tray and insert the smaller bolt into the smallest hole."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "p1",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "tray",
+   "pose": "standing"
+  },
+  {
+   "part": "p1",
+   "seat": "bore_m16"
+  }
+ ],
+ "ordered": false
+}

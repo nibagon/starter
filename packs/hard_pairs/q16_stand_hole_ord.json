@@ -1,0 +1,54 @@
+{
+ "task_id": "q16_stand_hole_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Stand the larger bolt on its head in the tray, then insert the smaller bolt into the hole that matches its size.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.873,
+     0.0076
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.6263,
+     -0.0683
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray",
+   "pose": "standing"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m24"
+  }
+ ],
+ "ordered": true
+}
