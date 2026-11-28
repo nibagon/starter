@@ -150,15 +150,18 @@ def owners(env):
 def worker(args):
     wid, jobs, out = args
     from rc_engine.tasks.tabletop import TabletopEnv, TableTask
-    envs, stats = {}, [0, 0]
-    for job in jobs:
+    current, env, renderer, stats = None, None, None, [0, 0]
+    for job in jobs:  # jobs are sorted by task: keep one engine at a time, or memory grows per task
         key = job["task"] if isinstance(job["task"], str) else job["task"]["task_id"]
         try:
-            if key not in envs:
+            if key != current:
+                if renderer is not None:
+                    renderer.close()
+                env = renderer = None
+                current = key
                 task = job["task"] if isinstance(job["task"], str) else TableTask.from_json(job["task"], default_visibility="public")
                 env = TabletopEnv(task); env.render = False
-                envs[key] = (env, mujoco.Renderer(env.model, H, W))
-            env, renderer = envs[key]
+                renderer = mujoco.Renderer(env.model, H, W)
             env.reset(job["seed"])
             FIX_YAW[0] = env.fixture_pose.yaw
             own = owners(env)
@@ -183,15 +186,23 @@ def main():
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--random-tasks", type=int, default=40)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--public-share", type=float, default=0.3)
     a = ap.parse_args()
     rng = random.Random(a.seed)
     for s in ("train", "val"):
         (a.out / "images" / s).mkdir(parents=True, exist_ok=True); (a.out / "labels" / s).mkdir(parents=True, exist_ok=True)
-    tasks = ["bolt_and_nut_to_fixture", "bolt_to_tray"] + [random_task(rng, i) for i in range(a.random_tasks)]
+    from rc_engine.tasks.tabletop import TableTask
+    tasks, i = ["bolt_and_nut_to_fixture", "bolt_to_tray"], 0
+    while len(tasks) < 2 + a.random_tasks:
+        t = random_task(rng, a.seed * 1000 + i); i += 1
+        try:
+            TableTask.from_json(t, default_visibility="public")
+            tasks.append(t)
+        except ValueError:
+            continue
     jobs = []
     for e in range(a.episodes):
-        t = tasks[e % 2] if e % 2 == 0 or rng.random() < 0.3 else rng.choice(tasks[2:])
-        t = rng.choice(tasks[:2]) if rng.random() < 0.5 else rng.choice(tasks[2:])
+        t = rng.choice(tasks[:2]) if rng.random() < a.public_share else rng.choice(tasks[2:])
         jobs.append({"task": t, "seed": a.seed * 100000 + e, "split": "val" if e % 10 == 0 else "train"})
     jobs.sort(key=lambda j: j["task"] if isinstance(j["task"], str) else j["task"]["task_id"])
     chunks = [(i, jobs[i::a.workers], a.out) for i in range(a.workers)]
