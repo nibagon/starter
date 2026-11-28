@@ -42,10 +42,13 @@ app = modal.App("rc-eval", image=image)
 
 
 @app.function(cpu=2, memory=8192, timeout=60 * 60, max_containers=100)
-def batch(jobs: list[tuple[str, str, int]], weights: str, policy: str = "ours") -> list[dict]:
+def batch(jobs: list[tuple[str, str, int]], weights: str, policy: str = "ours", env: str = "") -> list[dict]:
     """Several episodes in one container: the policy loads once. Rendering is lazy and an episode ends once the
     policy has held still for 32 steps (see eval_episode.py), so most episodes take seconds, not minutes."""
     import sys
+    for kv in filter(None, env.split(",")):
+        k, _, v = kv.partition("=")
+        os.environ[k] = v
     if policy == "tryout":                     # the tryout branch's policy and its own weights, same evaluator
         os.environ["RC_WEIGHTS_DIR"] = "/tryout_weights"
         sys.path.insert(0, "/repo")
@@ -61,7 +64,7 @@ def batch(jobs: list[tuple[str, str, int]], weights: str, policy: str = "ours") 
         profile = "eval" if os.path.exists(f"/packs/{pack}/profiles/eval.json") else ""
         r = eval_episode.run(f"/packs/{pack}" if pack != "public" else "", task, seed, profile=profile)
         r["wall_s"] = round(time.time() - t0, 1)
-        r["weights"] = weights if policy == "ours" else "tryout"
+        r["weights"] = (weights if policy == "ours" else "tryout") + (f"[{env}]" if env else "")
         out.append(r)
     return out
 
@@ -87,7 +90,7 @@ def _jobs(packs: str, seeds: list[int]):
 
 @app.local_entrypoint()
 def main(packs: str = "public", seeds: str = "100-101", weights: str = "run0", out: str = "", limit: int = 0,
-         per_container: int = 8, policy: str = "ours"):
+         per_container: int = 8, policy: str = "ours", env: str = ""):
     seed_list = []
     for chunk in seeds.split(","):
         a, _, b = chunk.partition("-")
@@ -100,7 +103,7 @@ def main(packs: str = "public", seeds: str = "100-101", weights: str = "run0", o
     by_pack = defaultdict(list)
     with open(out, "w") as fh:
         groups = [jobs[i::max(1, len(jobs) // per_container)] for i in range(max(1, len(jobs) // per_container))]
-        for group, rs in zip(groups, batch.starmap([(g, weights, policy) for g in groups], return_exceptions=True)):
+        for group, rs in zip(groups, batch.starmap([(g, weights, policy, env) for g in groups], return_exceptions=True)):
             if isinstance(rs, Exception):
                 rs = [{"pack": p, "task": t, "seed": s, "success": False, "score": 0.0, "error": repr(rs)} for p, t, s in group]
             for r in rs:

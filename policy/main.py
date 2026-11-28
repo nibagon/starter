@@ -1,16 +1,16 @@
 """Reality Check policy: look once, then pick and place by hand-written control.
 
-Step 0 of a repetition: the perception stage (policy/see) reads the six JPEGs, the instruction and the palm pose
-and returns where the fixture and the parts are and which part goes to which seat. From then on the controller
+Step 0 of a repetition: the perception stage (policy/see) reads the six JPEGs and the palm pose and returns where
+the fixture and the parts are; the planner (policy/planner.py) reads the instruction against that scene and returns
+which part goes to which seat. From then on the controller
 (policy/ctl) plays a pick-and-place routine, one joint_delta per /act call, using only proprio for feedback.
 
-The only learned part is a YOLO-pose detector trained on rendered simulator scenes (training/); it is in the
-model snapshot (/weights/yolo_pose). No network; ultralytics writes its settings under /scratch.
+Nothing is learned on the organisers' data except a small random forest that marks part pixels; it is in the
+model snapshot (/weights/part_masks_v1). No network, no files written.
 """
 from __future__ import annotations
 
 import os
-import re
 import time
 import traceback
 from pathlib import Path
@@ -27,16 +27,13 @@ except ImportError:  # local runs outside the image
 HERE = Path(__file__).resolve().parent
 
 
-ORDERED = re.compile(r"\b(then|after|afterwards|before|first|finally|next)\b", re.I)
-
-
 def weights_dir() -> Path:
     return Path(os.environ.get("RC_WEIGHTS_DIR") or "/weights")
 
 
 SEAT_SECOND_LOOK = os.environ.get("RC_SEAT_LOOK", "1") != "0"     # switches for measuring what each second look is worth
-# the look at a flat nut before it is picked: "rule" (tryout's paired runs: it pays for an M30 or M36 nut going into the
-# pocket of its own size, and costs points otherwise), "1" every flat nut, "0" never
+# the look at a flat nut before it is picked: "rule" (measured on paired runs: it pays for an M30 or M36 nut going into
+# the pocket of its own size, and costs points for an M24 nut or a larger pocket), "1" every flat nut, "0" never
 NUT_SECOND_LOOK = os.environ.get("RC_NUT_LOOK", "rule")
 
 
@@ -61,7 +58,7 @@ class World:
 
     def __init__(self, base, nut_yaw, seat_look=None, edge_look=None):
         self.base, self.nut_yaw, self.seat_look, self.edge_look = base, nut_yaw, seat_look, edge_look
-        self.moved = {}
+        self.moved, self.again, self.packet, self.rebuild = {}, None, None, None
         self.step_index = 0
 
     def step(self):
@@ -81,7 +78,44 @@ class World:
         """A part has been put somewhere else on purpose: this is where it should now be."""
         self.moved[name] = np.array(T, float)
 
-    can_look_again = False          # no fresh look from the start pose yet: the executor skips its re-look recovery
+    @property
+    def can_look_again(self):
+        return self.again is not None
+
+    def look_again(self, obs):
+        """Which parts are back on the table, from a fresh look with the arm at its start pose (their poses are
+        replaced). None when perception has no such look."""
+        raw = (obs or {}).get("raw")
+        if raw is None or self.again is None:
+            return None
+        try:
+            found = self.again(raw, self.packet)
+        except Exception as exc:
+            print(f"[rc] looking again failed: {type(exc).__name__}: {exc}", flush=True)
+            return None
+        names, parts = [], list(self.packet.get("parts", []))
+        for item in found or []:                             # a part clearly back on the table: its fresh description replaces the old one
+            fresh = item.get("packet_part")
+            if not item.get("on_table") or item.get("T_base_part") is None:
+                continue
+            for i, old in enumerate(parts):
+                if fresh is not None and old.get("id") == item.get("id"):
+                    parts[i] = {**fresh, "id": old.get("id")}
+            self.moved.pop(item["id"], None)
+            if fresh is None:
+                self.moved[item["id"]] = np.array(item["T_base_part"], float)
+            names.append(item["id"])
+        if names and self.rebuild is not None:
+            try:
+                packet = {**self.packet, "parts": parts}
+                self.base, self.packet = self.rebuild(packet), packet
+            except Exception as exc:
+                print(f"[rc] looking again: could not take the fresh description ({type(exc).__name__}: {exc})", flush=True)
+                for item in found or []:
+                    if item.get("id") in names and item.get("T_base_part") is not None:
+                        self.moved[item["id"]] = np.array(item["T_base_part"], float)
+        print(f"[rc] looked again: on the table {names}", flush=True)
+        return names
 
     def seat(self, seat_id):
         return self.base.seat(seat_id)
@@ -157,8 +191,7 @@ class RCPolicy(Policy):
     def load(self) -> None:
         from .ctl import kin, motion, skills  # noqa: F401  (imports numpy only)
         from .see.official_nut_yaw import observe_flat_nut
-        from .see.official_perception import ControllerWorld
-        from .see.yolo_perception import YoloPerception
+        from .see.official_perception import ControllerWorld, OfficialPerception
 
         self.nut_yaw = observe_flat_nut
         try:
@@ -176,11 +209,11 @@ class RCPolicy(Policy):
 
         self.kin, self.motion, self.skills = kin, motion, skills
         self.ControllerWorld = ControllerWorld
-        self.vision = YoloPerception(HERE / "assets", weights_dir() / "yolo_pose")
+        self.vision = OfficialPerception(HERE / "assets", weights_dir() / "part_masks_v1")
         self.episode: Any = None
         self.skill = None
         self.last_grip = 1.0
-        print(f"[rc] loaded: perception weights from {weights_dir() / 'yolo_pose'}", flush=True)
+        print(f"[rc] loaded: perception weights from {weights_dir() / 'part_masks_v1'}", flush=True)
 
     # ------------------------------------------------------------------ one repetition
     def _start(self, obs: dict[str, Any]) -> None:
@@ -189,18 +222,15 @@ class RCPolicy(Policy):
         self.skill, self.status, self.last_grip = None, "", 1.0
         packet = self.vision.observe(obs)
         world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
+        world.again, world.packet, world.rebuild = getattr(self.vision, "locate_again", None), packet, self.ControllerWorld
         self.world = world
         goals = packet.get("goals", [])
         # one job per goal, in the order perception read from the instruction: a part into a seat, optionally "on"
         # another part (a bolt through a washer, a washer over a standing bolt) or in a required pose (standing)
         jobs = [{"part": g["part"], "seat": g.get("seat") or "", "on": g.get("on") or "", "pose": g.get("pose") or ""}
                 for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]
-        if not ORDERED.search(obs.get("instruction") or ""):
-            # unordered: holes first, since a nut already in its pocket crowds the fingers at a neighbouring hole
-            kinds = {k: v.get("kind") for k, v in (packet.get("seats") or {}).items()}
-            jobs.sort(key=lambda j: kinds.get(j["seat"]) == "hex_pocket")
         print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}", flush=True)
-        print(f"[rc] saw {[(p['id'], p['catalogue'], [round(float(r[3]), 3) for r in p['T_base_part'][:3]] if 'T_base_part' in p else None) for p in packet.get('parts', [])]}; "
+        print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; "
               f"jobs {[(j['part'], j['seat'] or 'on ' + j['on'], j['pose']) for j in jobs]}; "
               f"unresolved {packet.get('unresolved')}; perception {time.perf_counter() - t0:.2f} s", flush=True)
         if jobs:

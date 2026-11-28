@@ -119,7 +119,7 @@ def pair_iou(uv,sections,item):
     return np.count_nonzero(predicted&observed)/max(1,np.count_nonzero(predicted|observed))
 
 
-def fit_anchor(index,anchor,kind,all_parts,cameras,bank,table):
+def fit_anchor(index,anchor,kind,all_parts,cameras,bank,table,*,cropped=False):
     rel=bank["rel"]
     z=table-rel[:,:,2].min(1)
     mid=(anchor["box"][:2]+anchor["box"][2:]-1)/2
@@ -130,8 +130,17 @@ def fit_anchor(index,anchor,kind,all_parts,cameras,bank,table):
     for _ in range(2):
         uv=view_pixels(camera,rel+centres[:,None,:])
         off=(uv.min(1)+uv.max(1))*.5-view_pixels(camera,centres)
+        if cropped:
+            for dim,limit in enumerate((640,360)):
+                if anchor["box"][dim]<=1:
+                    off[:,dim]=mid[dim]-anchor["box"][dim+2]+1+uv[:,:,dim].max(1)-view_pixels(camera,centres)[:,dim]
+                elif anchor["box"][dim+2]>=limit-1:
+                    off[:,dim]=mid[dim]-anchor["box"][dim]+uv[:,:,dim].min(1)-view_pixels(camera,centres)[:,dim]
         centres=plane_xy(camera,mid-off,z)
     valid &= (centres[:,0]>.20)&(centres[:,0]<1.18)&(abs(centres[:,1])<.65)
+    only=anchor.get("only")
+    if only and only[0]==kind:
+        valid &= np.asarray(bank["names"])==only[1]
     if not valid.any():return None
     ids=np.arange(H)
     total=np.zeros(H)
@@ -144,9 +153,10 @@ def fit_anchor(index,anchor,kind,all_parts,cameras,bank,table):
         if not items:
             peers.append(np.full(H,-1))
             continue
-        support=(uv@DIRS.T).max(1)
-        pwh=uv.max(1)-uv.min(1)
-        midpoint=(uv.max(1)+uv.min(1))/2
+        visible=np.clip(uv,[0,0],[639,359]) if cropped else uv
+        support=(visible@DIRS.T).max(1)
+        pwh=visible.max(1)-visible.min(1)
+        midpoint=(visible.max(1)+visible.min(1))/2
         spans=np.maximum(7,np.linalg.norm(pwh,axis=1))
         obs=np.array([v["support"] for v in items])
         err=np.abs(support[:,None,:]-obs[None,:,:]).mean(2)/spans[:,None]
@@ -258,17 +268,17 @@ def refine_flat_washer(part, spec, image, camera, table):
     return part|dict(pos=np.r_[centre[:2]+offset,table+spec["thickness"]/2],rot=np.eye(3))
 
 
-def estimate_parts(masks,cameras,fixture,catalogue,refine=False,lists=None,deadline=float("inf")):
+def estimate_parts(masks,cameras,fixture,catalogue,refine=False,lists=None,deadline=float("inf"),*,cropped=False):
     if lists is None:lists=component_lists(masks,cameras,fixture)
     proposals=[]
     # Wrist and high-side anchors provide a useful support-plane intersection.
-    for j in (0,2):
+    for j in ((0,2,1) if cropped else (0,2)):
         for item in lists[j]:
             if perf_counter()>=deadline:break
             if item["area"]<12 or item["span"]>155:continue
             for k,kind in enumerate(KINDS):
                 if item["vote"][k]<.10:continue
-                p=fit_anchor(j,item,kind,lists,cameras,catalogue.bank[kind],fixture.table)
+                p=fit_anchor(j,item,kind,lists,cameras,catalogue.bank[kind],fixture.table,cropped=cropped)
                 if p is not None and p["score"]>.26 and (p["views"]>=2 or p["overlap"]>.69):
                     proposals.append(p)
     # A truncated contour can fit a smaller catalogue bolt in isolation. Compare

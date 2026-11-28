@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 from time import perf_counter
 
@@ -9,9 +10,14 @@ import cv2
 import numpy as np
 
 from .official_fixture import Camera, Fixture, fit_pose, register_side, rigid, wrist
-from .official_grounding import disappeared, ground, seat_packets
+from .official_grounding import clauses, disappeared, seat_packets
+from ..planner import plan
+from .official_goal_camera import choose_goal_camera
 from .official_masks import PartMasks
+from . import yolo_hints
 from .official_washer import moved_washer
+from .official_table_registration import raster,table_camera
+from .official_washer_pose import fit_washer_ring
 from .official_nut_pose import edge_maps, fit_nut
 from .official_nut_yaw import observe_nut_yaw
 from .official_bolt_pose import fit_bolt, refine_standing_tip
@@ -31,6 +37,11 @@ def decode(value):
 
 
 class OfficialPerception:
+    def locate_again(self,obs,expected,*,budget_seconds=5.):
+        """Check original part identities against a fresh HOME_Q photograph in this episode."""
+        from .official_reinspection import locate_again
+        return locate_again(self,obs,expected,budget_seconds=budget_seconds)
+
     def verify_held(self,obs,expected_T_base_part,catalogue):
         """Test a lifted bolt with the step-zero camera calibrations and the loaded pixel classifier."""
         from .official_held_bolt import verify_held
@@ -53,6 +64,7 @@ class OfficialPerception:
         self.masks=PartMasks(path)
         setup=json.loads((weights/"goal_camera.json").read_text())
         self.goal_camera=Camera.with_fovy(np.array(setup["T_base_optical"]),setup["fovy_deg"])
+        self.hints=yolo_hints.load(weights.parent)
 
     def observe(self,obs,*,budget_seconds=8.):
         """Use JPEG bytes/base64 or native BGR arrays. No task id, seed or scorer fields are read."""
@@ -77,7 +89,8 @@ class OfficialPerception:
         live=[decode(obs["images"][c]) for c in CAMERAS]
         goal=[decode(obs["goal"][c]) for c in CAMERAS]
         camera=wrist(obs["proprio"])
-        fit=fit_pose(self.fixture,[live[0],goal[0]],[camera,self.goal_camera])
+        goal_camera,goal_pose,_=choose_goal_camera(live[0],goal[0],camera,self.goal_camera,self.fixture)
+        fit=fit_pose(self.fixture,[live[0],goal[0]],[camera,goal_camera])
         if fit is None:
             return dict(parts=[],goals=[],seats={},unresolved=["fixture unavailable"],seconds=perf_counter()-start)
         pose=fit["pose"]
@@ -89,11 +102,15 @@ class OfficialPerception:
             if estimated is not None:
                 self.side_cameras[n]=estimated
             cameras.append(estimated if estimated is not None else nominal)
-        goal_cameras=[self.goal_camera,*cameras[1:]]
+        goal_cameras=[goal_camera,*cameras[1:]]
         if perf_counter()>=deadline:return exhausted()
         masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
         goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
         lists=component_lists(masks,cameras,self.fixture)
+        if self.hints is not None:
+            t0=perf_counter()
+            yolo_hints.apply(lists,masks,self.hints.detect(live),self.hints.mode)
+            deadline+=perf_counter()-t0
         parts=estimate_parts(masks,cameras,self.fixture,self.catalogue,refine=True,lists=lists,deadline=deadline)
         requested_nut="nut" in obs["instruction"].lower()
         if requested_nut or any(p["kind"] in ("nut","bolt") for p in parts):
@@ -107,24 +124,47 @@ class OfficialPerception:
             def moved_nut(p):
                 evidence=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
                 return max((x for x in evidence if x is not None),default=0.)
-            if requested_nut and not any(p["kind"]=="nut" and moved_nut(p)>=.45 for p in parts):
+            nut_clauses=[phrase for kind,phrase in clauses(obs["instruction"]) if kind=="nut"]
+            minimum=sum(3 if re.search(r"\bthree nuts\b",phrase) else
+                        2 if re.search(r"\bnuts\b|\b(?:each|every) nut\b",phrase) else 1 for phrase in nut_clauses)
+            found=[p for p in parts if p["kind"]=="nut" and moved_nut(p)>=.45]
+            if requested_nut and len(found)<max(1,minimum):
                 choices=[]
                 for p in nut_alternatives(masks,cameras,self.fixture,self.catalogue,deadline):
                     if perf_counter()>=deadline:break
                     if moved_nut(p)<.45:continue
+                    if any(np.linalg.norm(q["pos"]-p["pos"])<.035 for q in found):continue
+                    if minimum>1 and any(q["kind"]!="nut" and q["kind"] in obs["instruction"].lower()
+                                         and np.linalg.norm(q["pos"]-p["pos"])<.035 for q in parts):continue
                     p=fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists,recover=True)
                     if p["edge_quality"]>.38:choices.append(p)
                     if len(choices)>=4:break
-                if choices:
-                    nut=max(choices,key=lambda p:p["edge_quality"]+.25*p["score"])
+                for nut in sorted(choices,key=lambda p:p["edge_quality"]+.25*p["score"],reverse=True):
+                    if len(found)>=max(1,minimum):break
+                    if any(np.linalg.norm(q["pos"]-nut["pos"])<.035 for q in found):continue
                     parts=[p for p in parts if np.linalg.norm(p["pos"]-nut["pos"])>=.035 and
                            sum(i>=0 and i==j for i,j in zip(p["refs"],nut["refs"]))<2]+[nut]
+                    found.append(nut)
         if perf_counter()<deadline and "washer" in obs["instruction"].lower() and not any(p["kind"]=="washer" for p in parts):
             ring=moved_washer(live,goal,cameras,pose,self.fixture.table,self.catalogue)
             if ring is not None:
                 parts=[p for p in parts if np.linalg.norm(p["pos"]-ring["pos"])>.018]+[ring]
         parts=[refine_flat_washer(p,self.catalogue.specs[p["catalogue"]],live[0],camera,self.fixture.table)
                if perf_counter()<deadline else p for p in parts]
+        if any(p["kind"]=="washer" for p in parts) and perf_counter()<deadline:
+            table=self.fixture.table
+            transform=rigid(yaw_rot(pose[2]),[*pose[:2],table])
+            right=table_camera(raster(live[0],camera,table),raster(live[2],cameras[2],table),cameras[2],transform,table)
+            views=[(live[0],camera)]
+            if right is not None:views.append((live[2],right))
+            parts=[fit_washer_ring(p,self.catalogue.specs[p["catalogue"]],views,table)
+                   if p["kind"]=="washer" and perf_counter()<deadline else p for p in parts]
+        if (goal_pose=="home" and deadline-perf_counter()>1.2 and
+                np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02 and
+                any(word in obs["instruction"].lower() for word in ("bolt","nut"))):
+            from .official_changed_parts import changed_parts
+            changed_parts(self,parts,live,goal,masks,cameras,
+                          rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]),deadline)
         parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
         for i,p in enumerate(parts):
             p["id"]=f'{p["kind"]}_{i}'
@@ -133,7 +173,7 @@ class OfficialPerception:
             if p["kind"]=="washer":
                 p["dimensions"]["hole"]=self.catalogue.specs[p["catalogue"]]["inner_diameter"]
         seats=seat_packets(self.fixture,pose)
-        plans,missing=ground(obs["instruction"],parts,seats,masks,goal_masks,cameras,goal_cameras)
+        plans,missing=plan(obs["instruction"],parts,seats,masks,goal_masks,cameras,goal_cameras)
         packets=[]
         for i,p in enumerate(parts):
             pos,R=p["pos"],p["rot"]
@@ -144,7 +184,9 @@ class OfficialPerception:
             if p["kind"]=="bolt" and (p["axis_margin"] is None or p["axis_margin"]<.012):
                 uncertain.append("directed_axis")
             if p["kind"]=="nut":
-                if abs(R[2,2])>.8:uncertain.append("flat_yaw")
+                if abs(R[2,2])>.8:
+                    uncertain.append("flat_yaw")
+                    if p["refs"][0]<0:uncertain.append("side_only_position")
                 else:
                     uncertain.append("face_normal_sign")
                     out["support_flat_index"]=1
@@ -165,7 +207,7 @@ class OfficialPerception:
             g["part_index"]=indices[g["part"]]
             g["on_index"]=indices.get(g["on"])
         return dict(T_base_fixture=rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]).tolist(),
-                    fixture_median_px=fit["median_px"],parts=packets,seats=seats,goals=plans,
+                    fixture_median_px=fit["median_px"],goal_camera_pose=goal_pose,parts=packets,seats=seats,goals=plans,
                     unresolved=missing,budget_limited=perf_counter()>=deadline,seconds=perf_counter()-start)
 
 
