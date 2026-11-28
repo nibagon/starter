@@ -450,7 +450,6 @@ PICK_SHORT_BY = {"bolt on its head": 0.016, "bolt leaning": float(os.environ.get
 # the hand backs off this far first, so that nothing is pressed while the pads close (a leaning bolt sits near the
 # pads' ends: there the hand only stops pushing)
 PICK_SHORT_BACK = {"bolt on its head": 0.004, "bolt leaning": 0.001}
-PRE_GRASP = ("failed: could not get to the part",)                # ended before the pads closed: the part was not taken
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
 LYING_ROLL_BELOW = float(os.environ.get("RC_LYING_ROLL_BELOW", "-0.004"))   # when the square grasp's modelled room at the block is below this
 REACH_RESTAGE = os.environ.get("RC_REACH_RESTAGE", "1") == "1"   # a lying bolt for a hole that is out of reach is moved first
@@ -526,6 +525,17 @@ def move(arm, q_goal, grip, tol=0.004, settle=0.0, speed=1.0, max_steps=120, lea
         if stuck >= 5:
             return False
     return False
+
+
+# Steps of the straight final approaches (the hand follows the line a waypoint a step: this is its speed), and how
+# near and how still the hand must be before the pads close on a part or open over the tray.
+PICK_LINE = float(os.environ.get("RC_PICK_LINE", "0.012"))          # m a step down to a part
+TRAY_LINE = float(os.environ.get("RC_TRAY_LINE", "0.012"))          # m a step down into the tray
+SEAT_LINE = float(os.environ.get("RC_SEAT_LINE", "0.012"))          # m a step down to a hole, pocket or bolt
+PICK_TOL = float(os.environ.get("RC_PICK_TOL", "0.003"))            # rad from the grasp
+PICK_STILL = float(os.environ.get("RC_PICK_STILL", "0.15"))         # rad/s
+TRAY_TOL = float(os.environ.get("RC_TRAY_TOL", "0.006"))
+TRAY_STILL = float(os.environ.get("RC_TRAY_STILL", "0.3"))
 
 
 def straight(q_from, T_to, step=0.012):
@@ -664,8 +674,8 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
     if ok:
         stage = "descent"
         q_pick = solve(g.T_pick, arm.target, g.flip_ok) if q_pick is None else q_pick
-        down = straight(arm.target, kin.palm(q_pick)) or [q_pick]     # with the orientation the grasp was solved with
-        ok = yield from travel(arm, down, g.open, tol=0.012, last_tol=0.003, settle=0.15, chase=True)
+        down = straight(arm.target, kin.palm(q_pick), PICK_LINE) or [q_pick]     # with the orientation the grasp was solved with
+        ok = yield from travel(arm, down, g.open, tol=0.012, last_tol=PICK_TOL, settle=PICK_STILL, chase=True)
     if not ok:
         obs = yield arm.hold(), g.open
         short = float(np.linalg.norm(kin.palm(np.asarray(obs["joint_pos"], float))[:3, 3] - g.T_pick[:3, 3]))
@@ -1674,9 +1684,11 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     if ok:
         T_release = kin.palm(q_rel)
         T_release[:2, 3] += shift
-        down = straight(arm.target, T_release) or [q_rel]       # into the tray too: a standing bolt goes down between walls and neighbours
+        plain = tray and seat.get("pose") != "standing"         # (a bolt being stood is set down as carefully as before)
+        down = straight(arm.target, T_release, TRAY_LINE if plain else (0.012 if tray else SEAT_LINE)) or [q_rel]   # into the tray too: a standing bolt goes down between walls and neighbours
         q_rel = down[-1]
-        ok = yield from travel(arm, down, g.closed, tol=0.012, last_tol=0.006 if tray else 0.0008, settle=0.3 if tray else 0.03, chase=True)
+        ok = yield from travel(arm, down, g.closed, tol=0.012, last_tol=(TRAY_TOL if plain else 0.006) if tray else 0.0008,
+                               settle=(TRAY_STILL if plain else 0.3) if tray else 0.03, chase=True)
         # held off the last fraction of a millimetre by the part touching its seat: that is arrival, not failure
         ok = ok or float(np.abs(arm.q_cmd - q_rel).max()) < 0.002
         if not ok and (not tray or seat.get("pose") == "standing"):   # (a bolt being stood up touches the tray floor first)
@@ -1954,12 +1966,15 @@ def run_jobs(arm, world, jobs, log=print):
             break
         still = [s_ for spheres_ in placed.values() for s_ in spheres_]
         back = yield from look_from_home(arm, world, fixture, log, still)
-        # (a job that ended before the pads closed left its part where it was, whether or not the look reports it)
-        todo = [j for j in jobs if (j["part"] in (back or []) or (j.get("ended") and j["ended"][-1] in PRE_GRASP))
+        if not back:
+            break
+        # (a job stopped before the pads closed is NOT tried again unless its part is seen: the same way down would be
+        # stopped by the same thing, the hand pressing on it once more for nothing)
+        todo = [j for j in jobs if j["part"] in back
                 and not (len(j.get("ended", [])) >= 2 and j["ended"][-1] == j["ended"][-2] and j["ended"][-1].startswith("failed"))]
         if not todo:
             break
-        log(f"back on the table or not taken yet: {[j['part'] for j in todo]}; trying again at step {world.step()}")
+        log(f"back on the table: {[j['part'] for j in todo]}; trying again at step {world.step()}")
         for j in todo:
             placed.pop(j["part"], None)
             j.pop("laid", None)
