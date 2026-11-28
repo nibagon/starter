@@ -1,0 +1,69 @@
+{
+  "task_id": "local_bolt_decoy",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "2",
+  "instructions": [
+    "Seat the M24 bolt in its matching bore.",
+    "Insert the bolt into the bore as shown.",
+    {
+      "text": "Seat the bolt nearest the robot in its matching bore.",
+      "when": [
+        "nearest:long:robot"
+      ]
+    }
+  ],
+  "parts": [
+    {
+      "id": "long",
+      "part": "bolt_m24x70",
+      "spawn": {
+        "xy": [
+          0.7,
+          -0.18
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    },
+    {
+      "id": "short",
+      "part": "bolt_m16x50",
+      "spawn": {
+        "xy": [
+          0.72,
+          -0.36
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "long",
+      "seat": "bore_m24"
+    }
+  ],
+  "decoys": [
+    {
+      "part": "short",
+      "not_in": [
+        "bore_m16",
+        "bore_m24",
+        "bore_m30"
+      ]
+    }
+  ],
+  "spawn_swap": true
+}

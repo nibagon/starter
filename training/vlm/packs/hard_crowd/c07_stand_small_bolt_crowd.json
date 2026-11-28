@@ -1,0 +1,115 @@
+{
+ "task_id": "c07_stand_small_bolt_crowd",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Stand the smallest bolt on its head in the tray.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.7754,
+     -0.0906
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.9481,
+     -0.1534
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  },
+  {
+   "id": "c",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.4922,
+     -0.0884
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "leaning"
+   }
+  },
+  {
+   "id": "n",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.8406,
+     0.0182
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "on_edge"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "a",
+   "seat": "tray",
+   "pose": "standing"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "b",
+   "not_in": [
+    "tray",
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  },
+  {
+   "part": "c",
+   "not_in": [
+    "tray",
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

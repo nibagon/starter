@@ -1,0 +1,35 @@
+{
+  "task_id": "local_head_in_tray",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "2",
+  "instructions": [
+    "Stand the bolt on its head in the tray."
+  ],
+  "parts": [
+    {
+      "id": "long",
+      "part": "bolt_m24x70",
+      "spawn": {
+        "xy": [
+          0.7,
+          -0.18
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "long",
+      "seat": "tray",
+      "pose": "standing"
+    }
+  ]
+}

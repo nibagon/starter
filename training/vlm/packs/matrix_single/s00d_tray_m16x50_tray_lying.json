@@ -1,0 +1,61 @@
+{
+ "task_id": "s00d_tray_m16x50_tray_lying",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Put the smaller bolt in the tray."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "decoy",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "decoy",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ]
+}

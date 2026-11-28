@@ -1,0 +1,53 @@
+{
+ "task_id": "q00_tray_tray_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the nut in the tray, then put the washer in the tray.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.8018,
+     -0.0424
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "washer_m16",
+   "spawn": {
+    "xy": [
+     0.6581,
+     -0.0291
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray"
+  },
+  {
+   "part": "bx",
+   "seat": "tray"
+  }
+ ],
+ "ordered": true
+}

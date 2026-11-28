@@ -1,0 +1,57 @@
+{
+  "task_id": "local_ordered_bolts",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "4",
+  "instructions": [
+    "First insert the longer bolt into its matching bore, then insert the shorter bolt into its matching bore."
+  ],
+  "parts": [
+    {
+      "id": "long",
+      "part": "bolt_m24x70",
+      "spawn": {
+        "xy": [
+          0.7,
+          -0.18
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    },
+    {
+      "id": "short",
+      "part": "bolt_m16x50",
+      "spawn": {
+        "xy": [
+          0.72,
+          -0.36
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "long",
+      "seat": "bore_m24"
+    },
+    {
+      "part": "short",
+      "seat": "bore_m16"
+    }
+  ],
+  "ordered": true,
+  "spawn_swap": true
+}

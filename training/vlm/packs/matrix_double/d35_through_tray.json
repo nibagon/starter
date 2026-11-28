@@ -1,0 +1,77 @@
+{
+ "task_id": "d35_through_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Place the washer over the largest hole, then insert the bolt through the washer into that hole and put the nut in the tray."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "leaning"
+   }
+  },
+  {
+   "id": "r0",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "p1",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.87,
+     -0.08
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "on_edge"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "r0",
+   "seat": "bore_m30"
+  },
+  {
+   "part": "p0",
+   "seat": "bore_m30",
+   "on": "r0"
+  },
+  {
+   "part": "p1",
+   "seat": "tray"
+  }
+ ],
+ "ordered": true
+}

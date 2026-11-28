@@ -1,0 +1,67 @@
+{
+ "task_id": "e_q04_tray_hole_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the nut in the tray, then insert the bolt into the hole that matches its size.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7854,
+     -0.0525
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.6345,
+     -0.0709
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m24"
+  }
+ ],
+ "ordered": true,
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  },
+  {
+   "part": "washer_m12"
+  }
+ ]
+}

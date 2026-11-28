@@ -1,0 +1,71 @@
+{
+ "task_id": "m01_m24x70_in_m30",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Insert the smaller bolt into the largest hole.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.7904,
+     -0.0711
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "d",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.5966,
+     -0.0918
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "bore_m30"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "d",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

@@ -1,0 +1,51 @@
+{
+  "task_id": "x_m30_nut_large_pocket",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "4",
+  "instructions": [
+    "Seat the smaller nut in the larger pocket as shown."
+  ],
+  "parts": [
+    {
+      "id": "target",
+      "part": "nut_m30",
+      "spawn": {
+        "xy": [
+          0.8,
+          -0.14
+        ],
+        "jitter": [
+          0.018,
+          0.018
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 70,
+        "pose": "lying"
+      }
+    },
+    {
+      "id": "decoy",
+      "part": "nut_m36",
+      "spawn": {
+        "xy": [
+          0.7,
+          -0.32
+        ],
+        "jitter": [
+          0.018,
+          0.018
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 70,
+        "pose": "lying"
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "target",
+      "seat": "hex_m36"
+    }
+  ]
+}

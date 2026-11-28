@@ -1,0 +1,56 @@
+{
+ "task_id": "s54_through_m30x100_bm30_standin",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Place the washer over the largest hole, then insert the bolt through the washer into that hole."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "standing"
+   }
+  },
+  {
+   "id": "r0",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "r0",
+   "seat": "bore_m30"
+  },
+  {
+   "part": "p0",
+   "seat": "bore_m30",
+   "on": "r0"
+  }
+ ],
+ "ordered": true
+}

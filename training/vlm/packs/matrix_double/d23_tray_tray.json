@@ -1,0 +1,55 @@
+{
+ "task_id": "d23_tray_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Put the bolt in the tray and put the nut in the tray."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "p1",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.36
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "tray"
+  },
+  {
+   "part": "p1",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false
+}

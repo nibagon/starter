@@ -1,0 +1,32 @@
+{
+ "task_id": "m29_nutm12_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the nut in the tray.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "nut_m12",
+   "spawn": {
+    "xy": [
+     0.6582,
+     -0.0211
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false
+}

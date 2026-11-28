@@ -1,0 +1,68 @@
+{
+ "task_id": "m24_m16_in_m30",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat the nut in the middle hex pocket.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "nut_m16",
+   "spawn": {
+    "xy": [
+     0.7218,
+     -0.0455
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "w",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.5489,
+     -0.0465
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "hex_m30"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "w",
+   "not_in": [
+    "tray",
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  }
+ ]
+}

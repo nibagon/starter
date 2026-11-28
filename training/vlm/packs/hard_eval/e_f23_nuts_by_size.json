@@ -1,0 +1,95 @@
+{
+ "task_id": "e_f23_nuts_by_size",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat the M36 nut in its pocket.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.5797,
+     -0.1231
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.4744,
+     -0.063
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "c",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.6942,
+     -0.0532
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "c",
+   "seat": "hex_m36"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "a",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  },
+  {
+   "part": "b",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

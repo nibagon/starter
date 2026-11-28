@@ -1,0 +1,64 @@
+{
+ "task_id": "f30_both_bolts_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put both bolts in the tray.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.7546,
+     -0.0419
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.601,
+     -0.0831
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "a",
+   "seat": "tray"
+  },
+  {
+   "part": "b",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  }
+ ]
+}

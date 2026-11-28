@@ -1,0 +1,34 @@
+{
+ "task_id": "s50_ring_m33_bm24_lying",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Lay the washer flat over the middle hole."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "bore_m24"
+  }
+ ],
+ "ordered": false
+}

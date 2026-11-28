@@ -1,0 +1,34 @@
+{
+  "task_id": "x_washer_small_bore",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "2",
+  "instructions": [
+    "Lay the washer flat over the smallest bore."
+  ],
+  "parts": [
+    {
+      "id": "ring",
+      "part": "washer_m33",
+      "spawn": {
+        "xy": [
+          0.7,
+          -0.18
+        ],
+        "jitter": [
+          0.018,
+          0.018
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 70,
+        "pose": "lying"
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "ring",
+      "seat": "bore_m16"
+    }
+  ]
+}

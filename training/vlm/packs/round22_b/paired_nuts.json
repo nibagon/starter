@@ -1,0 +1,56 @@
+{
+  "task_id": "local_paired_nuts",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "1",
+  "instructions": [
+    "Put the M36 nut in its matching pocket and the M30 nut in its matching pocket."
+  ],
+  "parts": [
+    {
+      "id": "nut",
+      "part": "nut_m36",
+      "spawn": {
+        "xy": [
+          0.7,
+          -0.18
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    },
+    {
+      "id": "other",
+      "part": "nut_m30",
+      "spawn": {
+        "xy": [
+          0.72,
+          -0.36
+        ],
+        "jitter": [
+          0.028,
+          0.023
+        ],
+        "yaw_deg": 12,
+        "yaw_jitter_deg": 80,
+        "pose": "lying"
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "nut",
+      "seat": "hex_m36"
+    },
+    {
+      "part": "other",
+      "seat": "hex_m30"
+    }
+  ],
+  "spawn_swap": true
+}

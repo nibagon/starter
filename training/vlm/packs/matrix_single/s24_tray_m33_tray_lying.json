@@ -1,0 +1,34 @@
+{
+ "task_id": "s24_tray_m33_tray_lying",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Put the washer in the tray."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false
+}

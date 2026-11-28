@@ -1,0 +1,53 @@
+{
+ "task_id": "f33_nut_and_washer_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the nut and the washer in the tray.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7503,
+     -0.0446
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.628,
+     -0.0956
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "a",
+   "seat": "tray"
+  },
+  {
+   "part": "b",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false
+}

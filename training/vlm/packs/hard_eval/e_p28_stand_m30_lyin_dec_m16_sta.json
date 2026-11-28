@@ -1,0 +1,73 @@
+{
+ "task_id": "e_p28_stand_m30_lyin_dec_m16_sta",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Stand the larger bolt on its head in the tray.",
+ "parts": [
+  {
+   "id": "g",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.7158,
+     -0.0718
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "d",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.8783,
+     0.0059
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "g",
+   "seat": "tray",
+   "pose": "standing"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "d",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30",
+    "tray"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  }
+ ]
+}

@@ -1,0 +1,75 @@
+{
+ "task_id": "q10_tray_through_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the nut in the tray, then place the washer over the smallest hole and insert the bolt through it into that hole.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7356,
+     -0.1438
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bw",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.8512,
+     -0.0375
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.6192,
+     -0.0876
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray"
+  },
+  {
+   "part": "bw",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m16",
+   "on": "bw"
+  }
+ ],
+ "ordered": true
+}

@@ -1,0 +1,53 @@
+{
+ "task_id": "q07_pocket_tray_free",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat the smaller nut in the hex pocket that matches its size and put the larger nut in the tray.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.5906,
+     -0.0555
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7147,
+     -0.0626
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "hex_m24"
+  },
+  {
+   "part": "bx",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false
+}

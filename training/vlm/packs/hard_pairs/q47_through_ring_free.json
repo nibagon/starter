@@ -1,0 +1,75 @@
+{
+ "task_id": "q47_through_ring_free",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Place the smaller washer over the smallest hole and insert the bolt through it into that hole and lay the washer flat over the largest hole.",
+ "parts": [
+  {
+   "id": "aw",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.5701,
+     -0.036
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "ax",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.969,
+     0.008
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.802,
+     -0.0408
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "aw",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "ax",
+   "seat": "bore_m16",
+   "on": "aw"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m30"
+  }
+ ],
+ "ordered": true
+}

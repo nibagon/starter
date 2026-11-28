@@ -1,0 +1,54 @@
+{
+ "task_id": "q20_stand_ring_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Stand the bolt on its head in the tray, then lay the washer flat over the largest hole.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.6565,
+     -0.0743
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.4734,
+     -0.0151
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray",
+   "pose": "standing"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m30"
+  }
+ ],
+ "ordered": true
+}

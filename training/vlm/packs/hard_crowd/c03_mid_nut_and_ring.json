@@ -1,0 +1,105 @@
+{
+ "task_id": "c03_mid_nut_and_ring",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat the middle nut in its matching hex pocket and lay the washer flat over the largest hole.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.6296,
+     -0.0391
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.901,
+     -0.0101
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "on_edge"
+   }
+  },
+  {
+   "id": "c",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7688,
+     -0.0522
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "w",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.8716,
+     -0.1775
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "b",
+   "seat": "hex_m30"
+  },
+  {
+   "part": "w",
+   "seat": "bore_m30"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "a",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  },
+  {
+   "part": "c",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  }
+ ]
+}

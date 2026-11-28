@@ -1,0 +1,55 @@
+{
+ "task_id": "c_nut_m24_to_pocket",
+ "wire_id": "4",
+ "ordered": false,
+ "instructions": [
+  "Seat the smallest nut in the hex pocket that matches its size."
+ ],
+ "parts": [
+  {
+   "id": "small",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.8,
+     -0.12
+    ],
+    "jitter": [
+     0.028,
+     0.023
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 1,
+     "on_edge": 1
+    }
+   }
+  },
+  {
+   "id": "big",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.3
+    ],
+    "jitter": [
+     0.028,
+     0.023
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "small",
+   "seat": "hex_m24"
+  }
+ ],
+ "kind": "tabletop",
+ "visibility": "hidden"
+}

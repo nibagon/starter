@@ -1,0 +1,75 @@
+{
+ "task_id": "e_q40_pocket_through_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat the nut in the hex pocket that matches its size, then place the washer over the smallest hole and insert the bolt through it into that hole.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.8411,
+     -0.0242
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bw",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.4968,
+     -0.0312
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.6765,
+     -0.0736
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "hex_m24"
+  },
+  {
+   "part": "bw",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "bx",
+   "seat": "bore_m16",
+   "on": "bw"
+  }
+ ],
+ "ordered": true
+}

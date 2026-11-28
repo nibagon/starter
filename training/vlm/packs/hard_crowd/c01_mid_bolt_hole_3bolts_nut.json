@@ -1,0 +1,116 @@
+{
+ "task_id": "c01_mid_bolt_hole_3bolts_nut",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Insert the middle bolt into the hole that matches its size, then seat the nut in the hex pocket that matches its size.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.9408,
+     -0.1005
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.6096,
+     -0.2323
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "c",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.5579,
+     -0.0702
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "n",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.7589,
+     -0.0674
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "b",
+   "seat": "bore_m24"
+  },
+  {
+   "part": "n",
+   "seat": "hex_m30"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "a",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  },
+  {
+   "part": "c",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

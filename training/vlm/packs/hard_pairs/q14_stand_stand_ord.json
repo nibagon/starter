@@ -1,0 +1,55 @@
+{
+ "task_id": "q14_stand_stand_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Stand the larger bolt on its head in the tray, then stand the smaller bolt on its head in the tray.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.5896,
+     -0.0702
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.8488,
+     0.012
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "tray",
+   "pose": "standing"
+  },
+  {
+   "part": "bx",
+   "seat": "tray",
+   "pose": "standing"
+  }
+ ],
+ "ordered": true
+}

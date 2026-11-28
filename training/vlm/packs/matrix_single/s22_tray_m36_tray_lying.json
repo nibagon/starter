@@ -1,0 +1,34 @@
+{
+ "task_id": "s22_tray_m36_tray_lying",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Put the nut in the tray."
+ ],
+ "parts": [
+  {
+   "id": "p0",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.015,
+     0.015
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "p0",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false
+}

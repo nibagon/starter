@@ -1,0 +1,64 @@
+{
+ "task_id": "f31_both_nuts_pockets",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat each nut in the hex pocket that matches its size.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.7955,
+     -0.053
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.6647,
+     -0.0521
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "a",
+   "seat": "hex_m24"
+  },
+  {
+   "part": "b",
+   "seat": "hex_m36"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

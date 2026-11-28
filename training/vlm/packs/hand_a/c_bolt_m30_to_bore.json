@@ -1,0 +1,39 @@
+{
+ "task_id": "c_bolt_m30_to_bore",
+ "wire_id": "3",
+ "ordered": false,
+ "instructions": [
+  "Insert the largest bolt into the hole that matches its size."
+ ],
+ "parts": [
+  {
+   "id": "long",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.3
+    ],
+    "jitter": [
+     0.028,
+     0.023
+    ],
+    "yaw_deg": 12,
+    "yaw_jitter_deg": 80,
+    "pose": {
+     "lying": 2,
+     "leaning": 1,
+     "standing": 1
+    }
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "long",
+   "seat": "bore_m30"
+  }
+ ],
+ "kind": "tabletop",
+ "visibility": "hidden"
+}

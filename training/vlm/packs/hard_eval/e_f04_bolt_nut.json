@@ -1,0 +1,92 @@
+{
+ "task_id": "e_f04_bolt_nut",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "First insert the smaller bolt into its matching hole; second, seat the nut in its matching hex pocket.",
+ "parts": [
+  {
+   "id": "s",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.6688,
+     -0.0604
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "l",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.8566,
+     0.006
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "n",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.6075,
+     -0.193
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "s",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "n",
+   "seat": "hex_m30"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "l",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

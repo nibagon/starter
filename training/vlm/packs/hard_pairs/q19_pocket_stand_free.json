@@ -1,0 +1,54 @@
+{
+ "task_id": "q19_pocket_stand_free",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat the nut in the hex pocket that matches its size and stand the bolt on its head in the tray.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.6839,
+     -0.0406
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bx",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.5284,
+     -0.0697
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "hex_m24"
+  },
+  {
+   "part": "bx",
+   "seat": "tray",
+   "pose": "standing"
+  }
+ ],
+ "ordered": false
+}

@@ -1,0 +1,70 @@
+{
+ "task_id": "q42_pocket_on_bolt_ord",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Seat the nut in the hex pocket that matches its size, then slip the washer over the standing bolt.",
+ "parts": [
+  {
+   "id": "ax",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.5143,
+     -0.0308
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bw",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.7335,
+     -0.0489
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bs",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.8558,
+     -0.1738
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 60,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "ax",
+   "seat": "hex_m24"
+  },
+  {
+   "part": "bw",
+   "on": "bs"
+  }
+ ],
+ "ordered": true
+}

@@ -1,0 +1,54 @@
+{
+ "task_id": "m36_b16_through_w20",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Place the washer over the smallest hole, then insert the bolt through the washer into that hole.",
+ "parts": [
+  {
+   "id": "w",
+   "part": "washer_m20",
+   "spawn": {
+    "xy": [
+     0.6487,
+     -0.0423
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.843,
+     -0.0235
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "w",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "b",
+   "seat": "bore_m16",
+   "on": "w"
+  }
+ ],
+ "ordered": true
+}
