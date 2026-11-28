@@ -55,3 +55,72 @@ def observe_nut_yaw(image, proprio, expected_centre, catalogue_id):
     yaw=float(np.degrees(np.angle(phase))/6%60)
     confidence=float(abs(phase)/weights.sum()*min(1.,length[good][inliers].sum()/(1.1*af)))
     return yaw,confidence
+
+
+def observe_flat_nut(image, proprio, expected_centre, catalogue_id, table_z=-.187):
+    """Return (body centre in base metres, X yaw modulo 60 degrees, agreement), or (None, 0, 0).
+
+    Use a nut resting on a face and a near-downward wrist. table_z is the support plane.
+    """
+    from .official_rim import RimImage, bgr, circle, polygon_normals, xy_grid
+    if catalogue_id not in NUT_SIZE:return None,0.,0.
+    image=bgr(image)
+    if image is None:return None,0.,0.
+    width,h=NUT_SIZE[catalogue_id]
+    centre=np.array(expected_centre,float)
+    centre[2]=table_z+h/2
+    yaw,confidence=observe_nut_yaw(image,proprio,centre,catalogue_id)
+    if confidence<=0:return None,0.,0.
+    cam=wrist(proprio)
+    field=RimImage(image)
+    # Outer flats and the bore constrain the same centre. Equalise directions
+    # so one high-contrast facet cannot pull the fit to an adjacent edge.
+    outer=polygon_normals(.5*width,np.radians(yaw),table_z+.90*h)
+    bore=float(catalogue_id.split("_m")[-1])*.001
+    inner=circle(bore*.50,table_z+h)
+    def search(xy,step,n):
+        centres=xy_grid(xy,step,n)
+        e,visible=field.scores(cam,*outer,centres)
+        inner_e,inner_v=field.scores(cam,*inner,centres)
+        groups=e.reshape(len(centres),6,-1).mean(axis=2)
+        opposite=np.minimum(groups[:,:3],groups[:,3:])
+        score=.45*opposite.mean(axis=1)+.35*groups.mean(axis=1)+.20*inner_e.mean(axis=1)
+        score=np.where((visible.mean(axis=1)>.75)&(inner_v.mean(axis=1)>.7),score,0.)
+        k=np.argmax(score)
+        return centres[k],score[k]
+    xy,q=search(centre[:2],.0015,5)
+    xy,q=search(xy,.00025,5)
+    if q<28:return None,0.,0.
+    centre[:2]=xy
+    refined,quality=observe_nut_yaw(image,proprio,centre,catalogue_id)
+    yaw=refined if quality>0 else yaw
+    # Subpixel opposing flats give the centre independent of their apparent
+    # common radius. The broad rim search above selects the correct instance.
+    uv=cam.pixels(np.array([[*xy,table_z+h]]))[0]
+    depth=(centre-cam.base_from_optical[:3,3])@cam.base_from_optical[:3,2]
+    half=int(np.ceil(cam.K[0,0]*(.68*width+.004)/depth))
+    lo=np.maximum(0,np.floor(uv-half).astype(int))
+    hi=np.minimum(image.shape[1::-1],np.ceil(uv+half).astype(int))
+    patch=cv2.cvtColor(image[lo[1]:hi[1],lo[0]:hi[0]],cv2.COLOR_BGR2GRAY)
+    lines=cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD).detect(patch)[0]
+    if lines is not None:
+        ends=plane_xy(cam,lines.reshape(-1,2)+lo,table_z+h)[:,:2].reshape(-1,2,2)
+        mid=ends.mean(axis=1)-xy
+        v=ends[:,1]-ends[:,0]
+        length=np.linalg.norm(v,axis=1)
+        phase=np.deg2rad(yaw)+np.arange(6)*np.pi/3
+        normals=np.c_[np.cos(phase),np.sin(phase)]
+        which=np.argmax(mid@normals.T,axis=1)
+        radius=np.sum(mid*normals[which],axis=1)
+        angle=np.abs(np.sum(v*normals[which],axis=1))/np.maximum(length,1e-9)
+        good=(length>width*.13)&(length<width*.82)&(np.abs(radius-width/2)<.003)&(angle<.095)
+        chosen=[]
+        for k in range(6):
+            valid=np.flatnonzero(good&(which==k))
+            if len(valid):chosen.append(valid[np.argmax(length[valid])])
+        if len(chosen)>=4:
+            design=np.c_[normals[which[chosen]],np.ones(len(chosen))]
+            shift=np.linalg.lstsq(design,radius[chosen],rcond=None)[0]
+            if np.linalg.norm(shift[:2])<.0028 and abs(shift[2]-width/2)<.0025:
+                centre[:2]+=shift[:2]
+    return centre,yaw,min(confidence,q/120.,1.)

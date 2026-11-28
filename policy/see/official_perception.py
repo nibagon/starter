@@ -14,7 +14,7 @@ from .official_masks import PartMasks
 from .official_washer import moved_washer
 from .official_nut_pose import edge_maps, fit_nut
 from .official_nut_yaw import observe_nut_yaw
-from .official_bolt_pose import fit_bolt
+from .official_bolt_pose import fit_bolt, refine_standing_tip
 from .official_parts import Catalogue, component_lists, estimate_parts, nut_alternatives, refine_flat_washer, work_roi, yaw_rot
 
 CAMERAS=("wrist","left","right")
@@ -79,20 +79,24 @@ class OfficialPerception:
         if requested_nut or any(p["kind"] in ("nut","bolt") for p in parts):
             edges=edge_maps(live)
             parts=[fit_bolt(p,self.catalogue,self.fixture,pose,cameras,edges,lists) if p["kind"]=="bolt" else p for p in parts]
+            parts=[refine_standing_tip(p,self.catalogue.specs[p["catalogue"]],live[0],camera,self.fixture.table)
+                   if p["kind"]=="bolt" else p for p in parts]
             parts=[fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists)
                    if p["kind"]=="nut" else p for p in parts]
-            if requested_nut and not any(p["kind"]=="nut" for p in parts):
+            def moved_nut(p):
+                evidence=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
+                return max((x for x in evidence if x is not None),default=0.)
+            if requested_nut and not any(p["kind"]=="nut" and moved_nut(p)>=.45 for p in parts):
                 choices=[]
                 for p in nut_alternatives(masks,cameras,self.fixture,self.catalogue):
-                    if any(q["score"]>.53 and np.linalg.norm(p["pos"]-q["pos"])<.035 for q in parts):continue
-                    change=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
-                    if max((x for x in change if x is not None),default=0.)<.45:continue
+                    if moved_nut(p)<.45:continue
                     p=fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists,recover=True)
                     if p["edge_quality"]>.38:choices.append(p)
                     if len(choices)>=4:break
                 if choices:
                     nut=max(choices,key=lambda p:p["edge_quality"]+.25*p["score"])
-                    parts=[p for p in parts if not any(i>=0 and i==j for i,j in zip(p["refs"],nut["refs"]))]+[nut]
+                    parts=[p for p in parts if np.linalg.norm(p["pos"]-nut["pos"])>=.035 and
+                           sum(i>=0 and i==j for i,j in zip(p["refs"],nut["refs"]))<2]+[nut]
         if "washer" in obs["instruction"].lower() and not any(p["kind"]=="washer" for p in parts):
             ring=moved_washer(live,goal,cameras,pose,self.fixture.table,self.catalogue)
             if ring is not None:

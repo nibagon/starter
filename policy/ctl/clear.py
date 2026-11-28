@@ -21,6 +21,10 @@ _FRAME = np.array([s[0] for s in _RAW])
 _LOCAL = np.array([[s[1], s[2], s[3], 1.0] for s in _RAW])
 _RADIUS = np.array([s[4] for s in _RAW])
 _NAME = [s[5] for s in _RAW]
+# the arm against itself: the near links (shoulder, upper arm, forearm) against the far end (wrist 2, wrist 3, the
+# wrist mount and camera, the hand and what it holds). Neighbouring links cannot meet and are not checked.
+_NEAR = np.array([n.startswith(("shoulder", "upper_arm", "forearm")) for n in _NAME])
+_FAR = np.array([f >= 4 for f in _FRAME]) & ~_NEAR
 # the gripper's base as four smaller spheres in the palm frame (the body behind the palm: about 75 mm thick)
 _PALM = np.array([[0.0, 0.0, -0.02, 1.0], [0.0, 0.03, -0.06, 1.0], [0.0, -0.03, -0.06, 1.0], [0.0, 0.0, -0.09, 1.0]])
 _PALM_R = np.array([0.038, 0.04, 0.04, 0.045])
@@ -61,10 +65,10 @@ def hand_spheres(command):
     return np.array(pts), np.array(radii)
 
 
-def clearance(q, fixture=None, command=None, held=None):
+def clearance(q, fixture=None, command=None, held=None, others=None):
     """Free space round the arm's body (metres; negative: inside something) and the name of the nearest piece.
     command: also check the pads and fingers at this gripper command. held: [(x, y, z, radius)] in the palm frame,
-    a part in the hand."""
+    a part in the hand. others: [(x, y, z, radius)] in the base frame, things standing about (other parts)."""
     pts, radii, names = spheres(q)
     names = list(names)
     if command is not None or held:
@@ -78,11 +82,21 @@ def clearance(q, fixture=None, command=None, held=None):
             pts, radii = np.vstack([pts, (palm @ h.T).T[:, :3]]), np.concatenate([radii, [r for *_, r in held]])
             names += ["held part"] * len(held)
     free = pts[:, 2] - kin.TABLE_Z - radii
+    n_body = len(_NAME)
+    near = np.zeros(len(radii), bool)
+    far = np.ones(len(radii), bool)
+    near[:n_body], far[:n_body] = _NEAR, _FAR
+    gaps = np.linalg.norm(pts[far][:, None, :] - pts[near][None, :, :], axis=2) - radii[far][:, None] - radii[near][None, :]
+    free[far] = np.minimum(free[far], gaps.min(axis=1))
     if fixture is not None:
         x, y, yaw = fixture
         c, s = math.cos(yaw), math.sin(yaw)
         local = np.column_stack([c * (pts[:, 0] - x) + s * (pts[:, 1] - y), -s * (pts[:, 0] - x) + c * (pts[:, 1] - y), pts[:, 2] - kin.TABLE_Z])
         for lo, hi in (BLOCK, TRAY):
             free = np.minimum(free, _box_distance(local, lo, hi) - radii)
+    if others:
+        o = np.array(others, float)
+        gaps = np.linalg.norm(pts[:, None, :] - o[None, :, :3], axis=2) - radii[:, None] - o[None, :, 3]
+        free = np.minimum(free, gaps.min(axis=1))
     i = int(np.argmin(free))
     return float(free[i]), names[i]

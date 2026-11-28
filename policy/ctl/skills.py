@@ -64,14 +64,14 @@ class Grasp:
     the pads close on; retreat: how far to stand off along the approach before coming in; flip_ok: whether the
     hand may also be turned half a turn about its approach (it changes which side the wrist camera is on)."""
 
-    def __init__(self, approach, opening, pad_point, width, T_part, kind="", retreat=0.05, flip_ok=True):
+    def __init__(self, approach, opening, pad_point, width, T_part, kind="", retreat=0.05, flip_ok=True, table_clear=PAD_CLEAR):
         self.approach, self.opening, self.pad_point = _unit(approach), _unit(opening), np.asarray(pad_point, float)
         self.width, self.kind, self.retreat, self.flip_ok = float(width), kind, float(retreat), flip_ok
         self.closed = kin.command_for_gap(max(0.0, self.width - 0.004))        # squeezes: asks for 4 mm less than the part
         self.held = kin.command_for_gap(self.width)                            # where the pads actually stop
         self.open = kin.command_for_gap(self.width + 0.030)                    # pre-shape and release: 15 mm a side
         self.T_pick = kin.pose(kin.look(self.approach, self.opening), self.pad_point - self.approach * kin.pad_centre_reach(self.held))
-        short = TABLE + PAD_CLEAR - pads_lowest(self.T_pick, self.held)        # pads below the allowed height: back off along the approach
+        short = TABLE + table_clear - pads_lowest(self.T_pick, self.held)      # pads below the allowed height: back off along the approach
         if short > 0 and self.approach[2] < -0.2:
             self.T_pick[:3, 3] -= self.approach * (short / -self.approach[2])
         self.T_part = np.array(T_part, float)
@@ -88,7 +88,7 @@ class Grasp:
         return T_part_goal @ np.linalg.inv(self.T_palm_part)
 
 
-def plan_grasp(part, seat, pose=""):
+def plan_grasp(part, seat, pose="", fixture=None):
     """Choose how to take a part from the table for a given destination (pose "standing": a bolt to be left on its head)."""
     T, shape = part["T"], part["shape"]
     c = T[:3, 3]
@@ -110,9 +110,12 @@ def plan_grasp(part, seat, pose=""):
         a = T[:3, 0]                                   # tip -> head
         L, H, d = part["length"], part["head_height"], part["diameter"]
         near_head = (L - H) / 2 - kin.PAD_HALF_WIDTH - 0.003   # the pads just under the head: leaves the shank free to enter a hole
+        shank, head = math.pi * (d / 2) ** 2 * L, 0.866 * part["across_flats"] ** 2 * H
+        balance = (shank * (-H / 2) + head * (L / 2)) / (shank + head)    # the centre of mass along the bolt, from its origin
+        for_hole = min(near_head, balance)             # at the balance point if the head allows it: nothing to swing
         tilt = math.degrees(math.acos(min(1.0, abs(a[2]))))
         if abs(a[2]) < 0.6:                            # lying: from above, across the shank; the head on the camera's side
-            x_g = min(0.005, near_head) if to_tray else near_head
+            x_g = min(0.005, near_head) if to_tray else for_hole
             p = c + a * x_g
             p[2] = TABLE + PAD_CLEAR + kin.PAD_HALF_LEN
             return Grasp(-UP, np.cross(UP, a), p, d, T, kind="bolt lying", flip_ok=to_tray)
@@ -121,23 +124,52 @@ def plan_grasp(part, seat, pose=""):
             n = _unit(np.cross(side, a))               # perpendicular to the bolt in its own vertical plane
             if n[2] > 0:
                 n = -n                                 # pointing down, toward the wall
-            p = c + a * (0.0 if to_tray else near_head) - n * 0.010   # the shank sits in the outer half of the pads
+            p = c + a * (0.0 if to_tray else for_hole) - n * 0.010    # the shank sits in the outer half of the pads
             return Grasp(n, np.cross(n, a), p, d, T, kind="bolt leaning", retreat=0.07, flip_ok=False)
         if a[2] < 0 and to_tray:                       # standing on its head, for the tray: along its own axis, over the tip
             x_end = (L - H) / 2 - 0.008                # the pads' ends stop 8 mm short of the head
             p = c + a * (x_end - kin.PAD_HALF_LEN)
             return Grasp(a, [0.0, 1.0, 0.0], p, d, T, kind="bolt on its head", retreat=x_end + (L + H) / 2 + 0.02)
-        raise NotImplementedError("bolt standing, for a hole")
+        if a[2] < 0:                                   # standing on its head, for a hole: from the side, hand lying flat, halfway up
+            height = 0.058                                                    # the hand axis above the table: its body needs about 55 mm
+            free = (L + H) - height - kin.PAD_HALF_WIDTH                      # shank left below the pads once the bolt is turned head up
+            if height + kin.PAD_HALF_WIDTH > (L + H) - 0.004 or free < 0.012:
+                raise NotImplementedError("bolt standing, too short to take from the side")
+            foot = c - a * (L + H) / 2 - UP * 0.0                             # the tip (top); the head is on the table
+            base = c + a * (L + H) / 2
+            grip = np.array([base[0], base[1], TABLE + height])
+            options = []
+            for k in range(8):
+                n = np.array([math.cos(k * math.pi / 4), math.sin(k * math.pi / 4), 0.0])
+                # palm x = opening x approach must point up (camera side up at the pick): opening = up x approach... sign checked below
+                opening = np.cross(n, UP)
+                if float(np.cross(opening, n) @ UP) > 0:
+                    opening = -opening
+                g = Grasp(n, opening, grip + n * 0.008, d, T, kind="bolt standing, from the side", retreat=0.08, flip_ok=False)
+                q = solve(g.T_pick, kin.HOME_Q, False)
+                back = g.T_pick.copy()
+                back[:3, 3] -= g.approach * g.retreat
+                q_back = None if q is None else solve(back, q, False)
+                if q_back is None:
+                    continue
+                # the hand lies flat a few centimetres above the table: it must clear table and fixture here and where it stands off
+                room = min(clear.clearance(q, fixture, command=g.open)[0], clear.clearance(q_back, fixture, command=g.open)[0])
+                options.append(((0.0 if room > 0.012 else 10.0 - room * 100.0) + 0.02 * float(np.abs(q - kin.HOME_Q).max()), k, g))
+            if not options:
+                raise NotImplementedError("bolt standing, out of reach from every side")
+            return min(options, key=lambda o: o[0])[2]
+        raise NotImplementedError("bolt head up")
     axis = T[:3, 2]
     if abs(axis[2]) > 0.8:                             # a nut or washer lying flat: from above, across it
         width = part["outer_diameter"] if shape == "washer" else part["across_flats"]
         opening = _horizontal(T[:3, 0]) if shape == "nut" else np.array([0.0, 1.0, 0.0])   # a nut's flats face its own +-x
         bottom = c[2] - 0.5 * part["thickness"]
-        ends = TABLE + (0.001 if shape == "washer" else PAD_CLEAR)   # a washer is 5 mm thick: the pads go right down
+        low = 0.0008 if shape == "washer" else PAD_CLEAR             # a washer is 2.5-5 mm thick: the pads go right down to the table
+        ends = TABLE + low
         if seat["kind"] == "hex_pocket":               # held by its upper part, so that it can be set on the pocket's floor
             ends = bottom + (seat["top_z"] - seat["floor_z"]) + 0.003
         p = np.array([c[0], c[1], ends + kin.PAD_HALF_LEN])
-        return Grasp(-UP, opening, p, width, T, kind=f"{shape} flat")
+        return Grasp(-UP, opening, p, width, T, kind=f"{shape} flat", table_clear=low)
     if shape == "nut":                                 # standing on a side flat: across a pair of slanted flats, hand tilted
         n_a = _unit(axis)
         normals = [T[:3, :3] @ np.array([math.cos(k * math.pi / 3), math.sin(k * math.pi / 3), 0.0]) for k in range(6)]
@@ -174,10 +206,21 @@ def solve(T_goal, q_ref, flip_ok=True):
     return min(found, key=lambda q: float(np.abs(q - q_ref).max())) if found else None
 
 
-def path_clear(q_from, q_to, fixture, samples=6, command=None, held=None):
+def path_clear(q_from, q_to, fixture, samples=6, command=None, held=None, others=None):
     """Smallest clearance of the arm (and, if given, the fingers and a held part) along the straight joint-space line."""
-    n = max(samples, int(np.abs(q_to - q_from).max() / 0.15) + 2)
-    return min(clear.clearance(q_from + (q_to - q_from) * u, fixture, command, held)[0] for u in np.linspace(0.0, 1.0, n))
+    n = max(samples, int(np.abs(q_to - q_from).max() / 0.04) + 2)
+    return min(clear.clearance(q_from + (q_to - q_from) * u, fixture, command, held, others)[0] for u in np.linspace(0.0, 1.0, n))
+
+
+def part_spheres(part, grow=0.004):
+    """A part where it lies, as spheres in the base frame."""
+    T = part["T"]
+    if part["shape"] == "bolt":
+        L, H = part["length"], part["head_height"]
+        r = 0.5 * part["across_flats"] / 0.866 + grow
+        return [tuple((T @ np.array([x, 0.0, 0.0, 1.0]))[:3]) + (r,) for x in np.linspace(-(L + H) / 2 + 0.01, (L + H) / 2 - 0.01, 5)]
+    r = 0.5 * (part["outer_diameter"] if part["shape"] == "washer" else part["across_flats"] / 0.866)
+    return [tuple(T[:3, 3]) + (max(0.5 * part["thickness"], min(r, 0.03)) + grow,)]
 
 
 def raised(q, height):
@@ -188,10 +231,10 @@ def raised(q, height):
     return q_up if ok else None
 
 
-def route(q_from, q_to, fixture, command=None, held=None, margin=0.012):
-    """Waypoints from q_from to q_to that keep the arm, fingers and held part clear of table and fixture: the
-    straight joint-space line if it is clear, otherwise up, across and down, as high as it takes."""
-    if path_clear(q_from, q_to, fixture, command=command, held=held) > margin:
+def route(q_from, q_to, fixture, command=None, held=None, margin=0.012, others=None):
+    """Waypoints from q_from to q_to that keep the arm, fingers and held part clear of table, fixture and the other
+    parts: the straight joint-space line if it is clear, otherwise up, across and down, as high as it takes."""
+    if path_clear(q_from, q_to, fixture, command=command, held=held, others=others) > margin:
         return [q_to]
     best = None
     for h_from in (0.05, 0.10, 0.16, 0.24):
@@ -202,7 +245,9 @@ def route(q_from, q_to, fixture, command=None, held=None, margin=0.012):
             b = raised(q_to, h_to) if h_to else q_to
             if b is None:
                 continue
-            free = min(path_clear(a, b, fixture, command=command, held=held), path_clear(q_from, a, fixture, 3, command, held) + 0.006)
+            free = min(path_clear(a, b, fixture, command=command, held=held, others=others),
+                       path_clear(q_from, a, fixture, 3, command, held) + 0.006,
+                       (path_clear(b, q_to, fixture, 3, command, held, others) + 0.004) if h_to else 1.0)
             way = [a, q_to] if h_to == 0.0 else [a, b, q_to]
             if free > margin:
                 return way
@@ -240,17 +285,41 @@ def move(arm, q_goal, grip, tol=0.004, settle=0.0, speed=1.0, max_steps=120):
     return False
 
 
-def travel(arm, waypoints, grip, tol=0.05, last_tol=None, settle=0.0):
-    """Through the waypoints without stopping, arriving at the last one within last_tol."""
+def straight(q_from, T_to, step=0.012):
+    """Joint waypoints that take the palm from where q_from has it to T_to along a straight line in space, with
+    T_to's orientation; None when a point on the line is out of reach."""
+    start = kin.palm(q_from)[:3, 3]
+    span = T_to[:3, 3] - start
+    n = max(1, int(math.ceil(float(np.linalg.norm(span)) / step)))
+    out, q = [], np.array(q_from, float)
+    for i in range(1, n + 1):
+        T = T_to.copy()
+        T[:3, 3] = start + span * (i / n)
+        q, ok = kin.ik(T, q)
+        if not ok:
+            return None
+        out.append(q)
+    return out
+
+
+def travel(arm, waypoints, grip, tol=0.05, last_tol=None, settle=0.0, chase=False):
+    """Through the waypoints without stopping, arriving at the last one within last_tol. chase: the inner waypoints
+    are only steered through (the commanded target visits each, the arm follows behind): for points on one line."""
     for i, q in enumerate(waypoints):
         last = i == len(waypoints) - 1
+        if chase and not last:
+            for _ in range(40):
+                if float(np.abs(arm.target - q).max()) < 1e-6:
+                    break
+                yield arm.toward(q), grip
+            continue
         ok = yield from move(arm, q, grip, tol=(last_tol or tol) if last else tol, settle=settle if last else 0.0)
         if not ok:
             return False
     return True
 
 
-def pick(arm, g, log, step, fixture=None, relook=None):
+def pick(arm, g, log, step, fixture=None, relook=None, others=None):
     """To the part with the pads pre-shaped, close, and note where the part sits in the hand.
     relook(obs) -> a better Grasp or None: asked once, with the hand at rest above the part (a second look)."""
     above = g.T_pick.copy()
@@ -259,7 +328,7 @@ def pick(arm, g, log, step, fixture=None, relook=None):
     q_pick = None if q_above is None else solve(g.T_pick, q_above, g.flip_ok)
     if q_pick is None:
         return "failed: the grasp is out of reach"
-    way = route(arm.target, q_above, fixture, command=g.open)
+    way = route(arm.target, q_above, fixture, command=g.open, others=others)
     if relook is None:
         ok = yield from travel(arm, way, g.open, tol=0.05)
     else:
@@ -272,7 +341,9 @@ def pick(arm, g, log, step, fixture=None, relook=None):
                 g.__dict__.update(better.__dict__)
                 q_pick = q_new
                 log(f"second look used at step {step()}")
-    ok = ok and (yield from move(arm, q_pick, g.open, tol=0.003, settle=0.15))
+    if ok:
+        down = straight(arm.target, g.T_pick) or [q_pick]
+        ok = yield from travel(arm, down, g.open, tol=0.012, last_tol=0.003, settle=0.15, chase=True)
     if not ok:
         return "failed: could not get to the part"
     last = None
@@ -340,7 +411,7 @@ def release_options(g, part, seat, fixture):
                 out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.04, 0.3 * (gap - ring - 0.006) / 0.016))
     elif kind in ("hole_vertical", "on_bolt") and part["shape"] == "washer":   # flat over a hole, or over a standing bolt down onto its head
         t = part["thickness"]
-        rise = (seat["shank_top"] - seat["top_z"] + 0.03) if kind == "on_bolt" else 0.03
+        rise = (seat["shank_top"] - seat["top_z"] + 0.075) if kind == "on_bolt" else 0.03
         for spin in np.radians(np.arange(0.0, 360.0, 45.0)):
             T_goal = kin.pose(_rot_z(spin) @ g.T_part[:3, :3], centre + UP * (seat["top_z"] + t / 2 + 0.0008))
             out.append((g.palm_for(T_goal), rise))
@@ -367,7 +438,7 @@ def _seeds(q):
     return out
 
 
-def place(arm, g, part, seat, fixture, log, step):
+def place(arm, g, part, seat, fixture, log, step, others=None):
     """Carry the held part to its seat and let go. Among the equivalent ways of presenting the part and the arm
     configurations that reach them, takes the one with the arm clear of table and fixture and the least travel."""
     held = held_spheres(g, part)
@@ -397,11 +468,14 @@ def place(arm, g, part, seat, fixture, log, step):
     if best is None:
         return "failed: the seat is out of reach"
     _, q_over, q_rel, free, trip = best
-    way = route(arm.target, q_over, fixture, command=g.held, held=held)
+    way = route(arm.target, q_over, fixture, command=g.held, held=held, others=others)
     log(f"place: clearance at the seat {free * 1000:.0f} mm, joint travel {trip:.2f} rad, {len(way)} leg(s)")
     ok = yield from travel(arm, way, g.closed, tol=0.06, last_tol=0.05 if tray else 0.01)
     if ok:
-        ok = yield from move(arm, q_rel, g.closed, tol=0.006 if tray else 0.0008, settle=0.3 if tray else 0.03)
+        T_release = kin.palm(q_rel)
+        down = [q_rel] if tray else (straight(arm.target, T_release) or [q_rel])
+        q_rel = down[-1]
+        ok = yield from travel(arm, down, g.closed, tol=0.012, last_tol=0.006 if tray else 0.0008, settle=0.3 if tray else 0.03, chase=True)
         # held off the last fraction of a millimetre by the part touching its seat: that is arrival, not failure
         ok = ok or float(np.abs(arm.q_cmd - q_rel).max()) < 0.002
     if not ok:
@@ -440,12 +514,13 @@ def run_jobs(arm, world, jobs, log=print):
     that fails lets go and the next is tried. After the last one the hand stays open and still: the simulator ends
     the repetition when the parts have been at rest for six steps."""
     grip = 1.0
+    placed = {}
     jobs = [j if isinstance(j, dict) else {"part": j[0], "seat": j[1], "on": "", "pose": ""} for j in jobs]
     for i, job in enumerate(jobs):
         name, label = job["part"], job["seat"] or f"on {job.get('on')}"
         try:
             part, seat, fixture = world.part(name), _seat_for(world, job), world.fixture()
-            g = plan_grasp(part, seat, job.get("pose") or "")
+            g = plan_grasp(part, seat, job.get("pose") or "", fixture)
         except (NotImplementedError, KeyError) as exc:
             log(f"{name} -> {label}: skipped, not supported yet ({exc}) at step {world.step()}")
             continue
@@ -454,11 +529,24 @@ def run_jobs(arm, world, jobs, log=print):
         if hasattr(world, "refine") and world.wants_second_look(part, seat):
             def relook(obs, name=name, part=part, seat=seat, job=job):
                 better = world.refine(name, part, seat, obs)
-                return None if better is None else plan_grasp(better, seat, job.get("pose") or "")
-        status = yield from pick(arm, g, log, world.step, fixture, relook)
+                return None if better is None else plan_grasp(better, seat, job.get("pose") or "", world.fixture())
+        others = []                                           # everything else on the table is in the way
+        for other in (world.parts() if hasattr(world, "parts") else []):
+            if other == name or other in placed:
+                continue
+            try:
+                others += part_spheres(world.part(other))
+            except (KeyError, TypeError):
+                pass
+        others += [s_ for n_, spheres_ in placed.items() if n_ != name and n_ != job.get("on") for s_ in spheres_]
+        status = yield from pick(arm, g, log, world.step, fixture, relook, others)
         if not status:
-            status = yield from place(arm, g, part, seat, fixture, log, world.step)
+            status = yield from place(arm, g, part, seat, fixture, log, world.step, others)
         status = status or "done"
+        if status == "done":                                  # where it now is: over its seat, as an obstacle for the next job
+            top = seat["top_z"] + 0.02
+            placed[name] = [(float(seat["xy"][0]), float(seat["xy"][1]), float(top), 0.035)] if seat["kind"] != "tray" else []
+            grip = g.open
         log(f"{name} -> {label}: {status} at step {world.step()}")
         if status != "done":
             for _ in range(4):                                # let go of whatever is in the hand, where it is

@@ -82,6 +82,35 @@ def goal_evidence(part,seat,goal_masks,goal_cameras):
     return max(scores,default=0.)
 
 
+def described_size(phrase, noun):
+    match=re.search(r"\b(small\w*|short\w*|little|medium|middle|mid[- ]sized|larg\w*|long\w*|big\w*)\s+(?:(?:hex|vertical|matching)\s+)?(?:"+noun+r")\b",phrase)
+    if not match:
+        return None
+    adjective=match.group(1)
+    if adjective.startswith(("small","short","little")):return "small"
+    if adjective.startswith(("medium","middle","mid")):return "middle"
+    return "large"
+
+
+def ordered_size(values, which):
+    sizes=sorted(set(values))
+    return sizes[0] if which=="small" else sizes[-1] if which=="large" else sizes[len(sizes)//2]
+
+
+def fits(part,seat):
+    dims=part["dimensions"]
+    if seat["kind"]=="hole_vertical":
+        diameter=seat["diameter"]
+        if part["kind"]=="washer":
+            return dims["outer_diameter"]>diameter+2*seat["chamfer"]
+        return (part["kind"]=="bolt" and dims["diameter"]<diameter<dims["across_flats"]
+                and dims["length"]<=seat["top_z_base"]-seat["floor_z_base"]+1e-7)
+    if seat["kind"]=="hex_pocket":
+        # A hex turned two degrees must fit between the opposing pocket flats.
+        return part["kind"]=="nut" and dims["across_flats"]*(np.cos(np.deg2rad(2))+np.sin(np.deg2rad(2))/np.sqrt(3))<seat["across_flats"]
+    return True
+
+
 def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_cameras):
     plan=[]
     used=set()
@@ -113,8 +142,8 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
             if named:
                 thread=next(x for x in named.groups() if x)
                 if re.search(r"_m"+thread+r"(?:x|$)",p["catalogue"]):metric+=3.
-            if re.search(r"small|short|little",phrase):metric += 2. if size(p)==min(peer_sizes) else 0.
-            if re.search(r"larg|long|big",phrase):metric += 2. if size(p)==max(peer_sizes) else 0.
+            source_size=described_size(phrase,kind)
+            if source_size and size(p)==ordered_size(peer_sizes,source_size):metric+=2.
             if re.search(r"near|clos",phrase):
                 origin=seats["tray"]["centre_base"][:2] if re.search(r"(?:near\w*|clos\w*)\s+(?:to\s+)?(?:the\s+)?tray",phrase) else [0,0]
                 d=[np.linalg.norm(q["pos"][:2]-origin) for q in candidates]
@@ -132,15 +161,23 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
             item["on"]=supports[0]["id"]
         else:
             search=[s for s in seats.values() if s["kind"]==family]
+            if family!="tray":
+                adjective=described_size(phrase,"hole|bore|pocket|recess")
+                dimension="diameter" if family=="hole_vertical" else "across_flats"
+                named=re.search(r"\bm(\d+)\s+(?:hex\s+)?(?:bore|hole|pocket|recess)\b",phrase)
+                if named:
+                    search=[s for s in search if s.get("intended_size")=="m"+named.group(1)]
+                elif adjective and search:
+                    wanted=ordered_size([s[dimension] for s in search],adjective)
+                    search=[s for s in search if s[dimension]==wanted]
+                search=[s for s in search if fits(part,s)]
             if not search:
                 missing.append(phrase)
                 continue
             def seat_score(s):
                 if family=="tray":return 1.
                 bonus=0.
-                named=re.search(r"\bm(\d+)\s+(?:hex\s+)?(?:bore|hole|pocket)\b",phrase)
-                if named and s.get("intended_size")=="m"+named.group(1):bonus+=3.
-                if kind in ("nut","bolt"):
+                if kind in ("nut","bolt") and re.search(r"\b(?:match\w*|own|fits? its size)\b",phrase):
                     ms=re.search(r"_m(\d+)",part["catalogue"])
                     if ms and s.get("intended_size")=="m"+ms.group(1):bonus+=1.1
                 return bonus+goal_evidence(part,s,goal_masks,goal_cameras)

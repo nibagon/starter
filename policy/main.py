@@ -48,6 +48,9 @@ class World:
     def fixture(self):
         return self.base.fixture()
 
+    def parts(self):
+        return list(self.base.by_id)
+
     def part(self, name):
         return self.base.part(name)
 
@@ -63,7 +66,7 @@ class World:
             return None
         T = np.array(part["T"], float)
         try:
-            degrees, confidence = self.nut_yaw(raw["images"]["wrist"], raw["proprio"], T[:3, 3], part["catalogue"])
+            centre, degrees, confidence = self.nut_yaw(raw["images"]["wrist"], raw["proprio"], T[:3, 3], part["catalogue"])
         except Exception as exc:  # a failed second look must not cost the job
             print(f"[rc] second look failed: {type(exc).__name__}: {exc}", flush=True)
             return None
@@ -75,17 +78,24 @@ class World:
         turn = (yaw - before + np.pi / 6) % (np.pi / 3) - np.pi / 6        # the same flats, by the nearest sixth of a turn
         c, s_ = np.cos(turn), np.sin(turn)
         T[:3, :3] = np.array([[c, -s_, 0.0], [s_, c, 0.0], [0.0, 0.0, 1.0]]) @ T[:3, :3]
-        print(f"[rc] second look at {name}: flats turned by {np.degrees(turn):+.1f} deg (confidence {confidence:.2f})", flush=True)
+        moved = 0.0
+        if centre is not None and np.all(np.isfinite(centre)):
+            centre = np.asarray(centre, float)
+            moved = float(np.linalg.norm(centre[:2] - T[:2, 3]))
+            if moved < 0.02:                                   # a correction of more than 2 cm is a different object: keep the first look
+                T[:2, 3] = centre[:2]
+        print(f"[rc] second look at {name}: flats turned by {np.degrees(turn):+.1f} deg, centre moved {moved * 1000:.1f} mm "
+              f"(confidence {confidence:.2f})", flush=True)
         return {**part, "T": T}
 
 
 class RCPolicy(Policy):
     def load(self) -> None:
         from .ctl import kin, motion, skills  # noqa: F401  (imports numpy only)
-        from .see.official_nut_yaw import observe_nut_yaw
+        from .see.official_nut_yaw import observe_flat_nut
         from .see.official_perception import ControllerWorld, OfficialPerception
 
-        self.nut_yaw = observe_nut_yaw
+        self.nut_yaw = observe_flat_nut
 
         self.kin, self.motion, self.skills = kin, motion, skills
         self.ControllerWorld = ControllerWorld

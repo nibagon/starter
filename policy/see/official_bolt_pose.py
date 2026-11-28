@@ -17,6 +17,40 @@ def basis(yaw,elev):
     co,si=np.cos(elev),np.sin(elev)
     return np.array([[c*co,-s,-c*si],[s*co,c,-s*si],[si,0,co]])
 
+
+def refine_standing_tip(part,spec,image,cam,table):
+    """Locate the exposed circular tip of a bolt standing on its head in the calibrated wrist view."""
+    if part["rot"][2,0]>-.995:
+        return part
+    length=spec["length"]+spec["head_height"]
+    phi=np.arange(80)*2*np.pi/80
+    circle=np.stack((np.cos(phi),np.sin(phi)),axis=1)
+    gray=cv2.GaussianBlur(cv2.cvtColor(image,cv2.COLOR_BGR2GRAY),(3,3),.55)
+    gradients=[cv2.Sobel(gray,cv2.CV_32F,*orders) for orders in ((1,0),(0,1))]
+    def grid(xy,step,n):
+        tick=np.arange(-n,n+1)*step
+        return xy+np.stack(np.meshgrid(tick,tick),axis=-1).reshape(-1,2)
+    def search(centres):
+        scores=[]
+        for scale in (.92,.98,1.04):
+            xy=centres[:,None]+.5*scale*spec["diameter"]*circle
+            points=np.concatenate((xy,np.full((*xy.shape[:2],1),table+length)),axis=2)
+            uv=view_pixels(cam,points).astype(np.float32)
+            tangent=np.roll(uv,-1,axis=1)-np.roll(uv,1,axis=1)
+            normal=tangent[:,:,[1,0]]*[1,-1]
+            normal/=np.maximum(np.linalg.norm(normal,axis=2,keepdims=True),1e-6)
+            x,y=uv[:,:,0],uv[:,:,1]
+            inside=(x>=2)&(y>=2)&(x<638)&(y<358)
+            edge=abs(sum(cv2.remap(g,x,y,cv2.INTER_LINEAR)*normal[:,:,k] for k,g in enumerate(gradients)))
+            scores.append(np.where(inside.sum(axis=1)>=40,(np.minimum(edge,220)*inside).sum(axis=1)/np.maximum(inside.sum(axis=1),1),0))
+        values=np.max(scores,axis=0)
+        i=np.argmax(values)
+        return centres[i],values[i]
+    xy,q=search(grid(part["pos"][:2],.0015,5))
+    xy,q=search(grid(xy,.0003,4))
+    if q<45:return part
+    return part|dict(pos=np.r_[xy,table+.5*length])
+
 def fit_bolt(p,catalogue,fixture,pose,cameras,maps,lists):
     axis=p["rot"][:,0]
     centre=p["pos"]
