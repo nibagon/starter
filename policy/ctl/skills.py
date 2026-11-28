@@ -166,7 +166,11 @@ def plan_grasp(part, seat, pose="", fixture=None):
                 n = -n                                 # pointing down, toward the wall
             if part.get("turn"):                       # the hand turned about the bolt: it comes in from one side, along the wall
                 n = _about(a, float(part["turn"])) @ n
-            p = c + a * (0.0 if to_tray else for_hole) - n * 0.010    # the shank sits in the outer half of the pads
+            # At the balance point, for the tray as for a hole. Taken at its middle (as it was for the tray), the bolt is
+            # head-heavy between two pads that hold a round shank along a line: lifted off the table and the wall it
+            # swung by up to 40 degrees, was then stood in the tray that much askew and fell over (p15 seeds 302, 304
+            # with true positions: every time).
+            p = c + a * (min(balance, near_head) if (to_tray and LEAN_BALANCE) else (0.0 if to_tray else for_hole)) - n * 0.010    # the shank sits in the outer half of the pads
             return Grasp(n, np.cross(n, a), p, d, T, kind="bolt leaning", retreat=0.07, flip_ok=False)
         if a[2] < 0 and to_tray:                       # standing on its head, for the tray: along its own axis, over the tip
             x_end = (L - H) / 2 - 0.008                # the pads' ends stop 8 mm short of the head
@@ -242,7 +246,7 @@ def plan_grasp(part, seat, pose="", fixture=None):
     raise NotImplementedError(f"{shape} on edge")
 
 
-def choose_grasp(part, seat, pose, fixture, others, q_ref):
+def choose_grasp(part, seat, pose, fixture, others, q_ref, turned=False):
     """(grasp, part as described for it). A flat washer can be taken across any diameter and a flat nut across any of
     its three pairs of flats: when the usual way would bring the open fingers down on the fixture or on a neighbour,
     the way with the most room is taken."""
@@ -264,16 +268,16 @@ def choose_grasp(part, seat, pose, fixture, others, q_ref):
         trace = os.environ.get("RC_TRACE") == "1"
         if trace:
             print(f"   TRACE leaning grasp: room alone {alone}, with neighbours {crowded}", flush=True)
-        if alone is None or crowded is None or crowded > LEAN_TURN_BELOW or crowded > alone - 1e-6:
+        if not turned and (alone is None or crowded is None or crowded > LEAN_TURN_BELOW or crowded > alone - 1e-6):
             return g0, part                                   # the neighbours are not what limits it
-        best = (crowded, g0, part)
+        best = (-9.0, g0, part) if turned else (crowded, g0, part)   # turned: the square way has been tried and was stopped
         for deg in (25.0, -25.0, 45.0, -45.0, 65.0, -65.0):
             described = {**part, "turn": math.radians(deg)}
             g = plan_grasp(described, seat, pose, fixture)
             room = lean_room(g, others)
             if trace:
                 print(f"   TRACE   turned {deg:+.0f}: room {room}", flush=True)
-            if room is not None and room > best[0] + 0.002:
+            if room is not None and room > best[0] + (0.0 if turned else 0.002):
                 best = (room, g, described)
         return best[1], best[2]
     if part["shape"] not in ("nut", "washer") or abs(part["T"][2, 2]) < 0.8:
@@ -394,7 +398,9 @@ HELD_BACK = 0.05         # rad between the servo's commanded position and the jo
 HEAD_FALL = int(os.environ.get("RC_HEAD_FALL", "3"))            # steps the hand stays still after its pads have cleared a bolt's head
 # a leaning bolt is taken with the hand turned about it when the model gives the square approach less room than this
 # next to its neighbours
-LEAN_TURN_BELOW = float(os.environ.get("RC_LEAN_TURN_BELOW", "-1.0"))   # off (-1 m): it won two runs and lost two; the square approach, tried again after a look, does as well
+LEAN_BALANCE = os.environ.get("RC_LEAN_BALANCE", "1") == "1"     # a leaning bolt for the tray is taken at its balance point
+LEAN_TURN_RETRY = os.environ.get("RC_LEAN_TURN_RETRY", "1") == "1"   # after a stopped pick of a leaning bolt, the next try is with the hand turned
+LEAN_TURN_BELOW = float(os.environ.get("RC_LEAN_TURN_BELOW", "-0.025"))   # (modelled overlap of the square approach with a neighbour: stopped at -31, -31, -47 and -43 mm, passed at -17)
 # bolts at least this thick, taken leaning, are set down and taken again. OFF (no bolt is 1 m thick): measured from
 # pictures on 18 runs it cost 145 steps, took two runs past the 600-step limit and did not make the seating more exact
 RELAY_FROM = float(os.environ.get("RC_RELAY_FROM", "1.0"))
@@ -552,7 +558,12 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None):
         # over a bolt that stands or leans the hand must really be there before it comes down: with the loose
         # arrival (0.05 rad is centimetres at the hand) it was still coming across, and a pad landed on the bolt's tip
         upright = g.kind in ("bolt on its head", "bolt standing, from the side", "bolt leaning")
-        ok = yield from travel(arm, way, g.open, tol=0.05, last_tol=0.008 if upright else None, settle=0.5 if upright else 0.0, free=free)
+        ok = yield from travel(arm, way, g.open, tol=0.05, free=free)
+        if ok and upright:                                    # (bounded: where a safety limit stops the arm short, 15 steps and on)
+            fine = yield from move(arm, q_above, g.open, tol=0.008, settle=0.5, max_steps=15)
+            if not fine:                                      # stopped by a contact, away from the stand-off: not there
+                obs = yield arm.hold(), g.open
+                ok = float(np.abs(np.asarray(obs["joint_pos"], float) - q_above).max()) < 0.05
     else:
         ok = yield from travel(arm, way, g.open, tol=0.05, last_tol=0.004, settle=0.06, free=free)
         obs = yield arm.hold(), g.open                    # one more step so that the picture is of the hand at rest
@@ -679,7 +690,7 @@ def knock_over(arm, world, name, part, fixture, others, log):
         ok = yield from move(arm, q_in, shut, tol=0.006, max_steps=40)
     if not ok:
         return "failed: could not get beside the bolt"
-    yield from move(arm, q_out, shut, tol=0.02, speed=0.5, max_steps=40)
+    yield from move(arm, q_out, shut, tol=0.02, speed=KNOCK_SPEED, max_steps=60)
     up = raised(arm.target, 0.10)
     if up is not None:
         yield from move(arm, up, 1.0, tol=0.03, max_steps=40)
@@ -1043,6 +1054,48 @@ TIP_RELEASE = os.environ.get("RC_TIP_RELEASE", "off")            # off: let go 5
 TIP_SINK = float(os.environ.get("RC_TIP_SINK", "0.005"))            # how far below the block's top the tip is at that moment
 
 
+# "hang": above the mouth the pads are loosened until the bolt slides down and hangs by its head between them. Hanging,
+# it is plumb whatever angle it was taken at and gives sideways; it is lowered in like that, the chamfer guiding its
+# tip, and let go with most of its shank in the hole. "off", "leaning" (bolts taken leaning) or "all".
+HANG = os.environ.get("RC_HANG", "auto")
+KNOCK_SPEED = float(os.environ.get("RC_KNOCK_SPEED", "0.5"))      # share of full speed while a standing M30 is pushed over
+PRESS_HEAD = os.environ.get("RC_PRESS", "0") == "1"                 # press a bolt's head down flat after it has dropped in
+PRESS_UP_TO = float(os.environ.get("RC_PRESS_UP_TO", "0.026"))      # bolts no thicker than this (the M30's head lies flat on the block anyway)
+PRESS_DEPTH = float(os.environ.get("RC_PRESS_DEPTH", "0.0015"))     # how far below the head's top the pads are asked to go
+PRESS_STEPS = int(os.environ.get("RC_PRESS_STEPS", "8"))
+HANG_FROM = float(os.environ.get("RC_HANG_FROM", "0.0"))            # only bolts at least this thick
+HANG_SAFE = float(os.environ.get("RC_HANG_SAFE", "0.045"))          # room inside the safety limits a hang pose needs, at it and above it (with 0.018 and 0.03 the way there stalled)
+HANG_SAFE_LOW = float(os.environ.get("RC_HANG_SAFE_LOW", "0.014"))  # the same at the low pose
+HANG_LOW = float(os.environ.get("RC_HANG_LOW", "0.004"))            # pads this far above the block at the low pose
+HANG_LOW_CLEAR = float(os.environ.get("RC_HANG_LOW_CLEAR", "-1.0"))    # the hand's modelled clearance from the block there: not asked (-1)
+HANG_DEPTH = float(os.environ.get("RC_HANG_DEPTH", "0.012"))        # the tip at least this far down the hole when the bolt is let go
+HANG_PLAY = float(os.environ.get("RC_HANG_PLAY", "0.005"))          # room given to the shank between the loosened pads
+HANG_START = float(os.environ.get("RC_HANG_START", "0.004"))        # the tip this far above the block when the pads are loosened
+HANG_WAIT = int(os.environ.get("RC_HANG_WAIT", "3"))                # steps given to the bolt to slide down onto its head
+HANG_SPEED = float(os.environ.get("RC_HANG_SPEED", "0.35"))         # share of full speed while it is lowered hanging
+
+
+def _hang_release(g, part, seat):
+    if seat["kind"] != "hole_vertical" or part["shape"] != "bolt":
+        return False
+    if float(seat.get("washer", 0.0)) > 0.0 and HANG != "washers":
+        return False                                          # through a washer: carried down (hanging, 22 of 29 losses were these)
+    if part["diameter"] < HANG_FROM:
+        return False
+    if HANG == "auto":
+        # measured with true positions and the fixture reported 0, 1.7 and 3.2 mm off (92 leaning-bolt runs each):
+        # leaning bolts 91/77/74% carried down against 94/91/94% hanging; the M30 from any start 92/83/92% against
+        # 100/100/100%; the M16 and M24 taken lying do as well or better carried down (fewer steps, more exact)
+        return g.kind == "bolt leaning" or part["diameter"] >= 0.028
+    return HANG in ("all", "washers") or (HANG == "leaning" and g.kind == "bolt leaning")
+
+
+def _hang_gap(part):
+    """The pad gap a bolt hangs in: the shank free, the head still carried when the shank lies against one pad."""
+    play = min(HANG_PLAY, 0.5 * (part["across_flats"] - part["diameter"]) - 0.0015)
+    return part["diameter"] + max(0.0015, play)
+
+
 def _tip_release(g, part, seat):
     if seat["kind"] != "hole_vertical" or part["shape"] != "bolt" or float(seat.get("washer", 0.0)) > 0.0:
         return False                                          # (through a washer the bolt has no chamfer to guide it)
@@ -1104,7 +1157,13 @@ def release_options(g, part, seat, fixture):
         low_pad = g.pad_in_part[0] - kin.PAD_HALF_WIDTH              # the pads' lower edge, measured along the bolt from its origin
         tip = -(part["length"] + part["head_height"]) / 2
         ring = float(seat.get("washer", 0.0))                        # a washer already lying over the hole: stay above it
-        if _tip_release(g, part, seat):
+        hanging = _hang_release(g, part, seat)
+        if hanging:
+            z0 = seat["top_z"] + ring + HANG_START - tip
+            for spin in np.radians(np.arange(0.0, 360.0, 15.0)):
+                R = _rot_z(spin) @ np.column_stack([UP, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])   # bolt x up
+                out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.03, 0.0, "hang"))
+        if _tip_release(g, part, seat) and not hanging:
             z0 = seat["top_z"] - min(TIP_SINK, 0.7 * float(seat["chamfer"])) - tip
             for spin in np.radians(np.arange(0.0, 360.0, 15.0)):
                 R = _rot_z(spin) @ np.column_stack([UP, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])   # bolt x up
@@ -1117,7 +1176,8 @@ def release_options(g, part, seat, fixture):
             for spin in np.radians(np.arange(0.0, 360.0, 15.0)):
                 R = _rot_z(spin) @ np.column_stack([UP, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])   # bolt x up
                 deep = 1.0 if g.kind == "bolt leaning" else DEEP_FIRST
-                out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.04, deep * (gap - ring - 0.006) / 0.016))
+                # (carried down: the second choice where the bolt could also hang, taken when no hang pose has room)
+                out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.04, deep * (gap - ring - 0.006) / 0.016 + (3.0 if hanging else 0.0), ""))
     elif kind in ("hole_vertical", "on_bolt") and part["shape"] == "washer":   # flat over a hole, or over a standing bolt down onto its head
         t = part["thickness"]
         rise = (seat["shank_top"] - seat["top_z"] + 0.075) if kind == "on_bolt" else 0.03
@@ -1162,7 +1222,9 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     now = kin.palm(arm.target)
     need = BLOCK_TOP + 0.03 + 0.07 + kin.tip_reach(g.held)             # palm height with room for what hangs below a downward hand
     best = None
+    refused = {}
     for T_release, pre, *extra in options:
+        mode = extra[1] if len(extra) > 1 else ""
         T_over = T_release.copy()
         T_over[2, 3] = max(T_release[2, 3], need) if tray else T_release[2, 3] + pre
         for seed in (_seeds(arm.target) if not tray else [arm.target]):
@@ -1175,16 +1237,52 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
             free = clear.clearance(q_rel, fixture)[0]
             if others:                                       # the fingers must also stay off whatever already lies near the seat
                 free = min(free, clear.clearance(q_rel, None, command=g.open, others=others)[0])   # as wide as the hand will open there
+            if mode == "hang":
+                # the hand goes on down from here with the bolt hanging, until the pads are just above the block,
+                # and opens there: it must be able to, inside the limits with room all the way, clear of the block
+                # and, opened as wide as the head needs, clear of what already sits next to the hole
+                ring_ = float(seat.get("washer", 0.0))
+                full = max(0.0, pads_lowest(T_release, kin.command_for_gap(_hang_gap(part))) - (seat["top_z"] + ring_) - HANG_LOW)
+                wide = kin.command_for_gap(min(0.124, part["across_flats"] / 0.866 + 0.014))
+                why, drop = "", None
+                if min(kin.safety_margin(q_over)[0], kin.safety_margin(q_rel)[0]) < HANG_SAFE:
+                    why = "limits"
+                else:
+                    why = "block"
+                    for share in (1.0,):                      # all the way down (the model of the hand over the block is too cautious to ask)
+                        T_low = T_release.copy()
+                        T_low[2, 3] -= full * share
+                        q_low, ok = kin.ik(T_low, q_rel)
+                        if not ok or kin.safety_margin(q_low)[0] < HANG_SAFE_LOW or clear.clearance(q_low, fixture)[0] < HANG_LOW_CLEAR:
+                            continue
+                        if others:
+                            # (the clearance also counts the room inside the safety limits less 2 cm: only what the
+                            # neighbours take away is asked about here)
+                            near = clear.clearance(q_low, None, command=wide, others=others)[0]
+                            if near < 0.0 and near < clear.clearance(q_low, None, command=wide)[0] - 1e-6:
+                                why = "neighbour"
+                                continue
+                        drop, why = full * share, ""
+                        break
+                    # let go with the tip well down the hole, past its chamfer: else it is no better than let go above
+                    slide = max(0.0, (part["length"] - part["head_height"]) / 2 - (g.pad_in_part[0] + kin.PAD_HALF_WIDTH))
+                    if drop is not None and drop + slide - HANG_START < HANG_DEPTH:
+                        why, drop = "too shallow", None
+                if why:
+                    refused[why] = refused.get(why, 0) + 1
+                    continue
             trip = float(np.abs(q_over - arm.target).max() + np.abs(q_rel - q_over).max())
             room = 0.012
             if seat["kind"] == "hole_vertical" and part["shape"] == "bolt":
                 room = 0.005 if g.kind == "bolt leaning" else RELEASE_ROOM
             cost = trip + (extra[0] if extra else 0.0) + (0.0 if free > room else 10.0 + 100.0 * (room - free))
             if best is None or cost < best[0]:
-                best = (cost, q_over, q_rel, free, trip)
+                best = (cost, q_over, q_rel, free, trip, mode, drop if mode == "hang" else 0.0)
     if best is None:
         return "failed: the seat is out of reach"
-    _, q_over, q_rel, free, trip = best
+    _, q_over, q_rel, free, trip, mode, hang_drop = best
+    if refused and mode != "hang":
+        log(f"no hang pose to be had ({', '.join(f'{k} {v}' for k, v in sorted(refused.items()))}): carried down")
     # first straight up, until the part clears the table whichever way it is then turned
     reach_ = 0.5 * (part["length"] + part["head_height"]) if part["shape"] == "bolt" else         0.5 * (part["outer_diameter"] if part["shape"] == "washer" else part["across_flats"] / 0.866)
     centre = (kin.palm(arm.target) @ g.T_palm_part)[2, 3]
@@ -1234,8 +1332,26 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
                 log(f"held back {short * 1000:.0f} mm above the release height at step {step()}")
     if not ok:
         return "failed: could not get to the seat"
-    tip_first = _tip_release(g, part, seat)
-    if seat["kind"] == "hole_vertical" and part["shape"] == "bolt" and part["diameter"] >= DEEPER_FROM and g.kind != "bolt leaning" and not tip_first:
+    hang = mode == "hang"
+    tip_first = _tip_release(g, part, seat) and not hang
+    if hang:
+        ring = float(seat.get("washer", 0.0))
+        loose = kin.command_for_gap(_hang_gap(part))
+        for _ in range(8):                                    # the shank is let slide: the bolt drops until its head rests on the pads
+            obs = yield arm.hold(), loose
+            if obs["gripper"] > loose - 0.008:
+                break
+        for _ in range(HANG_WAIT):
+            yield arm.hold(), loose
+        here = kin.palm(arm.target)
+        if hang_drop > 0.002:                                 # down, the bolt hanging, as far as was found to be clear
+            lower = here.copy()
+            lower[2, 3] -= hang_drop
+            q_low, found = kin.ik(lower, arm.target)
+            if found and kin.safety_margin(q_low)[0] > 0.012:
+                went = yield from move(arm, q_low, loose, tol=0.004, speed=HANG_SPEED, max_steps=60)
+                log(f"lowered {(float(here[2, 3]) - float(kin.palm(arm.q_cmd)[2, 3])) * 1000:.0f} mm hanging by its head{'' if went else ' (held back there)'} at step {step()}")
+    if seat["kind"] == "hole_vertical" and part["shape"] == "bolt" and part["diameter"] >= DEEPER_FROM and g.kind != "bolt leaning" and not tip_first and not hang:
         # (a bolt taken leaning already has its release chosen as deep as the model allows; going on from there cost a completion)
         here = kin.palm(arm.target)
         gap = pads_lowest(here, g.held) - (seat["top_z"] + float(seat.get("washer", 0.0)))
@@ -1250,6 +1366,8 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     # let go. In the tray a small opening is enough. At a hole or pocket open wide: a bolt that hangs a little askew
     # must not be left leaning on a pad (it wedged there, between pad and hole, and never dropped in)
     g.open = g.open if tray else 1.0
+    if hang:
+        g.open = kin.command_for_gap(min(0.124, part["across_flats"] / 0.866 + 0.018))
     enough, waits, after = g.held + (0.06 if tray else 0.16), 6, 0
     if seat["kind"] == "hole_vertical" and part["shape"] == "bolt":
         # the head has to pass down between the pads: wait until they are 12 mm wider than its corners, then for the fall
@@ -1272,6 +1390,38 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
         if up is not None:
             yield from move(arm, up, g.open, tol=0.006, max_steps=40)
             g.q_retreat = up
+    if (PRESS_HEAD and seat["kind"] == "hole_vertical" and part["shape"] == "bolt" and abs(kin.palm(arm.target)[2, 2]) < 0.3
+            and part["diameter"] <= PRESS_UP_TO):
+        # The bolt has dropped in. Its head sits in the mouth's chamfer, centred, but the bolt is left a degree or so
+        # off plumb. The hand lies beside the head: up a little, pads shut, and down flat on the head's top.
+        ring = float(seat.get("washer", 0.0))
+        corner = part["across_flats"] / math.sqrt(3.0)
+        sink = 0.0 if ring else float(np.clip(0.5 * seat["diameter"] + float(seat.get("chamfer") or 0.0) - corner, 0.0, float(seat.get("chamfer") or 0.0)))
+        head_top = seat["top_z"] + ring + part["head_height"] - sink
+        palm = kin.palm(arm.target)
+        low = float(palm[2, 3]) - kin.PAD_HALF_WIDTH                # the hand lies flat: the pads' lower edge
+        over, onto = palm.copy(), palm.copy()
+        over[2, 3] += max(0.0, head_top + 0.007 - low)
+        onto[2, 3] += head_top - PRESS_DEPTH - low
+        q_up, ok1 = kin.ik(over, arm.target)
+        q_dn, ok2 = kin.ik(onto, q_up) if ok1 else (None, False)
+        if ok1 and ok2 and kin.safety_margin(q_up)[0] > 0.02 and clear.clearance(q_up, fixture)[0] > 0.003:
+            shut = kin.command_for_gap(0.0)
+            yield from move(arm, q_up, 1.0, tol=0.004, max_steps=15)
+            last = None
+            for _ in range(14):
+                obs = yield arm.hold(), shut
+                if last is not None and abs(obs["gripper"] - last) < 0.004:
+                    break
+                last = obs["gripper"]
+            for _ in range(PRESS_STEPS):                            # down onto it, slowly; the servo's own give sets the push
+                yield arm.toward(q_dn, 0.25), shut
+            for _ in range(2):
+                yield arm.hold(), shut
+            yield from move(arm, q_up, shut, tol=0.006, max_steps=15)
+            g.open = 1.0
+            g.q_retreat = q_up
+            log(f"head pressed down at step {step()}")
     if SQUEEZE_HEAD and seat["kind"] == "hole_vertical" and part["shape"] == "bolt" and abs(kin.palm(q_rel)[2, 2]) < 0.3:
         # The bolt has dropped in and may sit off centre (in a wide hole one corner of its head can ride on the
         # block's top instead of in the chamfer). The hand lies beside it with the pads either side of the head:
@@ -1431,7 +1581,7 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
             pass
     others += [s_ for n_, spheres_ in placed.items() if n_ != name and n_ != job.get("on") for s_ in spheres_]
     try:
-        g, part = choose_grasp(part, seat, job.get("pose") or "", fixture, others, arm.target)
+        g, part = choose_grasp(part, seat, job.get("pose") or "", fixture, others, arm.target, turned=bool(job.get("turned")))
     except (NotImplementedError, KeyError) as exc:
         if ("too short" in str(exc) or "out of reach from every side" in str(exc)) and not job.get("laid"):
             job["laid"] = True
@@ -1470,6 +1620,8 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     if relook is not None and part["shape"] == "nut" and abs(part["T"][2, 2]) < 0.5:
         look = camera_over(part["T"][:3, 3])              # a nut on edge is looked at from straight above first
     status = yield from pick(arm, g, log, world.step, fixture, relook, others, look)
+    if status and g.kind == "bolt leaning" and "could not get to the part" in status and LEAN_TURN_RETRY:
+        job["turned"] = not job.get("turned")                 # the other way the next time it is tried
     if status and g.kind == "bolt lying, by the tip" and not job.get("staged"):
         # the hand did not get down to it (a finger on the table, most often): move the bolt to a better place first
         job["staged"] = True
