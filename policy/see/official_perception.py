@@ -32,6 +32,11 @@ def decode(value):
 
 
 class OfficialPerception:
+    def locate_again(self,obs,expected,*,budget_seconds=5.):
+        """Check original part identities against a fresh HOME_Q photograph in this episode."""
+        from .official_reinspection import locate_again
+        return locate_again(self,obs,expected,budget_seconds=budget_seconds)
+
     def verify_held(self,obs,expected_T_base_part,catalogue):
         """Test a lifted bolt with the step-zero camera calibrations and the loaded pixel classifier."""
         from .official_held_bolt import verify_held

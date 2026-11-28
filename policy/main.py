@@ -55,6 +55,7 @@ class World:
 
     def __init__(self, base, nut_yaw, seat_look=None, edge_look=None):
         self.base, self.nut_yaw, self.seat_look, self.edge_look = base, nut_yaw, seat_look, edge_look
+        self.moved, self.again, self.packet = {}, None, None
         self.step_index = 0
 
     def step(self):
@@ -67,7 +68,34 @@ class World:
         return list(self.base.by_id)
 
     def part(self, name):
-        return self.base.part(name)
+        part = self.base.part(name)
+        return {**part, "T": self.moved[name]} if name in self.moved else part
+
+    def set_pose(self, name, T):
+        """A part has been put somewhere else on purpose: this is where it should now be."""
+        self.moved[name] = np.array(T, float)
+
+    @property
+    def can_look_again(self):
+        return self.again is not None
+
+    def look_again(self, obs):
+        """Which parts are back on the table, from a fresh look with the arm at its start pose (their poses are
+        replaced). None when perception has no such look."""
+        raw = (obs or {}).get("raw")
+        if raw is None or self.again is None:
+            return None
+        try:
+            found = self.again(raw, self.packet)
+        except Exception as exc:
+            print(f"[rc] looking again failed: {type(exc).__name__}: {exc}", flush=True)
+            return None
+        names = []
+        for item in found or []:
+            if item.get("on_table") and item.get("T_base_part") is not None:
+                self.moved[item["id"]] = np.array(item["T_base_part"], float)
+                names.append(item["id"])
+        return names
 
     def seat(self, seat_id):
         return self.base.seat(seat_id)
@@ -170,6 +198,7 @@ class RCPolicy(Policy):
         self.skill, self.status, self.last_grip = None, "", 1.0
         packet = self.vision.observe(obs)
         world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
+        world.again, world.packet = getattr(self.vision, "locate_again", None), packet
         self.world = world
         goals = packet.get("goals", [])
         # one job per goal, in the order perception read from the instruction: a part into a seat, optionally "on"
