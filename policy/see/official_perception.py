@@ -151,7 +151,11 @@ class OfficialPerception:
         self._masks=masks
         if self.hints is not None:
             t0=perf_counter()
-            yolo_hints.apply(lists,masks,self.hints.detect(live),self.hints.mode)
+            detections=self.hints.detect(live)
+            if os.environ.get("RC_ROI","1")=="1":
+                lists=yolo_hints.boxes_first(lists,masks,detections,self.hints.mode)
+            else:
+                yolo_hints.apply(lists,masks,detections,self.hints.mode)
             deadline+=perf_counter()-t0
         parts=estimate_parts(masks,cameras,self.fixture,self.catalogue,refine=True,lists=lists,deadline=deadline)
         requested_nut="nut" in obs["instruction"].lower()
