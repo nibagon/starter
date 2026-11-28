@@ -41,7 +41,7 @@ image = (
 app = modal.App("rc-eval", image=image)
 
 
-@app.function(cpu=2, memory=8192, timeout=60 * 60, max_containers=100)
+@app.function(cpu=2, memory=8192, timeout=60 * 60, max_containers=50)
 def batch(jobs: list[tuple[str, str, int]], weights: str, policy: str = "ours", env: str = "") -> list[dict]:
     """Several episodes in one container: the policy loads once. Rendering is lazy and an episode ends once the
     policy has held still for 32 steps (see eval_episode.py), so most episodes take seconds, not minutes."""
@@ -62,7 +62,8 @@ def batch(jobs: list[tuple[str, str, int]], weights: str, policy: str = "ours", 
     for pack, task, seed in jobs:
         t0 = time.time()
         profile = "eval" if os.path.exists(f"/packs/{pack}/profiles/eval.json") else ""
-        r = eval_episode.run(f"/packs/{pack}" if pack != "public" else "", task, seed, profile=profile)
+        fn = eval_episode.perceive if os.environ.get("RC_MODE") == "perceive" else eval_episode.run
+        r = fn(f"/packs/{pack}" if pack != "public" else "", task, seed, profile=profile)
         r["wall_s"] = round(time.time() - t0, 1)
         r["weights"] = (weights if policy == "ours" else "tryout") + (f"[{env}]" if env else "")
         out.append(r)
@@ -115,7 +116,7 @@ def main(packs: str = "public", seeds: str = "100-101", weights: str = "run0", o
             for r in rs:
                 fh.write(json.dumps(r) + "\n"); fh.flush()
                 by_pack[r["pack"]].append(r)
-                print(f"{r['pack']}/{r['task']} s{r['seed']}: {'OK ' if r.get('success') else 'no '} {r.get('score', 0):6.1f}"
+                print(f"{r['pack']}/{r['task']} s{r['seed']}: {'OK ' if r.get('success') else 'no '} {r.get('score', 0) or 0:6.1f}"
                       f"{'  ERROR' if r.get('error') else ''}", flush=True)
     _summary(by_pack)
 

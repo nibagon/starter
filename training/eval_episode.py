@@ -147,3 +147,53 @@ if __name__ == "__main__":
     ap.add_argument("--profile", default="")
     a = ap.parse_args()
     print(json.dumps(run(a.pack, a.task, a.seed, a.max_steps, a.profile)))
+
+
+_vision = None
+
+
+def perceive(pack: str, task: str, seed: int, profile: str = "") -> dict:
+    """Step-0 perception only, scored against the simulator: each true part (catalogue, base-frame pose) and each
+    perceived part packet. The arm never moves."""
+    global _vision
+    import numpy as np
+    from rc_engine.packs import load_packs
+    from rc_engine.schema import encode_obs
+    from rc_engine.tasks import builtin_catalog
+
+    out = {"pack": os.path.basename(pack.rstrip("/")) or "public", "task": task, "seed": seed}
+    try:
+        if _vision is None:
+            from policy.main import HERE, weights_dir
+            from policy.see.official_perception import OfficialPerception
+            _vision = OfficialPerception(HERE / "assets", weights_dir() / "part_masks_v1")
+        catalog = builtin_catalog()
+        if pack:
+            load_packs(pack, catalog)
+        env = catalog.make(task)
+        env.render = True
+        raw = env.reset(seed, {"profile": profile} if profile else None)
+        body = dict(encode_obs(env.spec, env.step_count, raw, 90))
+        body["episode_id"] = f"{task}-{seed}"
+        t0 = time.perf_counter()
+        packet = _vision.observe(body)
+        out["seconds"] = round(time.perf_counter() - t0, 2)
+        m, d = env.model, env.data
+        b = m.body("base_link").id
+        Rb, tb = d.xmat[b].reshape(3, 3), d.xpos[b]
+        truth = []
+        for name, tp in env._parts.items():
+            i = env.part_body[name]
+            pos = Rb.T @ (d.xpos[i] - tb)
+            if not (0.1 < pos[0] < 1.3 and abs(pos[1]) < 0.8 and pos[2] > -0.3):
+                continue
+            truth.append({"name": name, "catalogue": tp.part.part_id, "pos": pos.tolist(),
+                          "rot": (Rb.T @ d.xmat[i].reshape(3, 3)).tolist()})
+        out["truth"] = truth
+        out["parts"] = [{k: p.get(k) for k in ("id", "kind", "catalogue", "T_base_part", "views", "confidence", "uncertain")}
+                        for p in packet.get("parts", [])]
+        out["goals"] = packet.get("goals")
+        out["unresolved"] = packet.get("unresolved")
+    except Exception:
+        out["error"] = traceback.format_exc()[-2000:]
+    return out

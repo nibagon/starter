@@ -36,7 +36,7 @@ def rotation(angle,edge):
     if edge:return np.array([[0,-s,c],[0,c,s],[-1,0,0.]])
     return np.array([[c,-s,0],[s,c,0],[0,0,1.]])
 
-def fit_nut(part,spec,cameras,maps,table,lists,recover=False):
+def fit_nut(part,spec,cameras,maps,table,lists,recover=False,both=False):
     groups=templates(spec)
     vertices,_=shape(spec)
     radius=spec["across_flats"]/2
@@ -88,7 +88,7 @@ def fit_nut(part,spec,cameras,maps,table,lists,recover=False):
         return c+np.stack(np.meshgrid(t,t),axis=-1).reshape(-1,2)
     coarse=grid(part["pos"][:2],.004,4)
     initial_edge=abs(part["rot"][2,2])<.7
-    states=(False,True) if recover or (initial_edge and part["views"]==1) else (initial_edge,)
+    states=(False,True) if recover or both or (initial_edge and part["views"]==1) else (initial_edge,)
     picks=[]
     for e in states:
         angles=np.radians(np.arange(0,180 if e else 60,10))

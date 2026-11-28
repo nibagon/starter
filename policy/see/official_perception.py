@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from time import perf_counter
@@ -85,6 +86,19 @@ class OfficialPerception:
             return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,unresolved=[f"observation unavailable ({type(exc).__name__})"],
                         seconds=perf_counter()-start)
 
+    def _fit_nut(self,p,cameras,edges,lists):
+        mode=set(os.environ.get("RC_FIT","").split("+"))
+        table=self.fixture.table
+        if not mode&{"both","sizes"}:
+            return fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,table,lists)
+        names=[p["catalogue"]]
+        if "sizes" in mode:
+            nuts=sorted((n for n,s in self.catalogue.specs.items() if s["kind"]=="nut"),key=lambda n:self.catalogue.specs[n]["across_flats"])
+            k=nuts.index(p["catalogue"])
+            names=nuts[max(0,k-1):k+2]
+        fits=[fit_nut(p|dict(catalogue=n),self.catalogue.specs[n],cameras,edges,table,lists,both=True)|dict(catalogue=n) for n in names]
+        return max(fits,key=lambda q:q["edge_quality"])
+
     def _observe(self,obs,start,deadline):
         def exhausted():
             return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,unresolved=["observation budget exhausted"],
@@ -124,7 +138,7 @@ class OfficialPerception:
                    if p["kind"]=="bolt" and perf_counter()<deadline else p for p in parts]
             parts=[refine_standing_tip(p,self.catalogue.specs[p["catalogue"]],live[0],camera,self.fixture.table)
                    if p["kind"]=="bolt" else p for p in parts]
-            parts=[fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists)
+            parts=[self._fit_nut(p,cameras,edges,lists)
                    if p["kind"]=="nut" and perf_counter()<deadline else p for p in parts]
             def moved_nut(p):
                 evidence=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
