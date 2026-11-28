@@ -439,16 +439,23 @@ def ease_off(arm, grip, q):
             break
 
 
-def move(arm, q_goal, grip, tol=0.004, settle=0.0, speed=1.0, max_steps=120, leave=None):
+def move(arm, q_goal, grip, tol=0.004, settle=0.0, speed=1.0, max_steps=120, leave=None, halt_ok=False):
     """Drive to q_goal; done when the measured joints are within tol (and slower than `settle` rad/s if given).
     False when it did not get there: out of steps, or blocked (the target has arrived, the joints have stopped
     and are still off). leave(q) -> True ends the move early (a waypoint that need not be reached any more)."""
-    stuck = pressed = 0
+    stuck = pressed = halted = 0
+    last_cmd = None
     for _ in range(max_steps):
         obs = yield arm.toward(q_goal, speed), grip
         q, qd = obs["joint_pos"], obs["joint_vel"]
         if np.abs(q - q_goal).max() < tol and (not settle or np.abs(qd).max() < settle):
             return True
+        if halt_ok:                                           # the command itself has stopped short and the arm is at rest
+            same = last_cmd is not None and float(np.abs(arm.q_cmd - last_cmd).max()) < 1e-7
+            last_cmd = np.array(arm.q_cmd, float)
+            halted = halted + 1 if (same and np.abs(arm.q_cmd - q_goal).max() >= 0.002 and np.abs(qd).max() < 0.02) else 0
+            if halted >= 6:
+                return False
         pressed = pressed + 1 if held_back(arm, obs) else 0
         if pressed >= 2:                                      # something holds the arm back: ease off, do not wind it up
             yield from ease_off(arm, grip, q)
@@ -479,7 +486,7 @@ def straight(q_from, T_to, step=0.012):
     return out
 
 
-def travel(arm, waypoints, grip, tol=0.05, last_tol=None, settle=0.0, chase=False, free=None):
+def travel(arm, waypoints, grip, tol=0.05, last_tol=None, settle=0.0, chase=False, free=None, halt=False):
     """Through the waypoints, arriving at the last one within last_tol. chase: the inner waypoints are only steered
     through (the commanded target visits each, the arm follows behind): for points on one line. Otherwise an inner
     waypoint is reached to 0.012 rad, or left as soon as free(q_now, q_next) says that the straight line from where
@@ -500,10 +507,10 @@ def travel(arm, waypoints, grip, tol=0.05, last_tol=None, settle=0.0, chase=Fals
                 return False                                  # the target never got there (steps refused): do not skip the waypoint
             continue
         if last:
-            ok = yield from move(arm, q, grip, tol=last_tol or tol, settle=settle)
+            ok = yield from move(arm, q, grip, tol=last_tol or tol, settle=settle, halt_ok=halt)
         else:
             nxt = waypoints[i + 1]
-            ok = yield from move(arm, q, grip, tol=min(tol, 0.012),
+            ok = yield from move(arm, q, grip, tol=min(tol, 0.012), halt_ok=halt,
                                  leave=None if free is None else (lambda q_now, nxt=nxt: free(q_now, nxt) and free(arm.target, nxt)))
         if not ok:
             return False
@@ -1057,7 +1064,7 @@ TIP_SINK = float(os.environ.get("RC_TIP_SINK", "0.005"))            # how far be
 # "hang": above the mouth the pads are loosened until the bolt slides down and hangs by its head between them. Hanging,
 # it is plumb whatever angle it was taken at and gives sideways; it is lowered in like that, the chamfer guiding its
 # tip, and let go with most of its shank in the hole. "off", "leaning" (bolts taken leaning) or "all".
-HANG = os.environ.get("RC_HANG", "auto")
+HANG = os.environ.get("RC_HANG", "off")                             # off for now: in a few layouts the way to the higher pose stops at a safety limit
 KNOCK_SPEED = float(os.environ.get("RC_KNOCK_SPEED", "0.5"))      # share of full speed while a standing M30 is pushed over
 PRESS_HEAD = os.environ.get("RC_PRESS", "0") == "1"                 # press a bolt's head down flat after it has dropped in
 PRESS_UP_TO = float(os.environ.get("RC_PRESS_UP_TO", "0.026"))      # bolts no thicker than this (the M30's head lies flat on the block anyway)
@@ -1296,8 +1303,37 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     way = route(arm.target, q_over, fixture, command=g.held, held=held, others=others)
     log(f"place: clearance at the seat {free * 1000:.0f} mm, joint travel {trip:.2f} rad, {len(way)} leg(s)")
     free = lambda a, b: path_clear(a, b, fixture, command=g.held, held=held, others=others) > 0.015
-    ok = yield from travel(arm, way, g.closed, tol=0.06, last_tol=0.05 if tray else 0.01, free=free)
+    ok = yield from travel(arm, way, g.closed, tol=0.06, last_tol=0.05 if tray else 0.01, free=free, halt=(mode == "hang"))
     obs = yield arm.hold(), g.closed
+    if not ok and mode == "hang" and not (getattr(g, "reading", None) is not None and obs["gripper"] < g.reading - 0.05):
+        # the higher pose could not be reached: from where the arm stands, carried down the usual way
+        alt = None
+        for T_rel2, pre2, *extra2 in options:
+            if len(extra2) > 1 and extra2[1] == "hang":
+                continue
+            T_over2 = T_rel2.copy()
+            T_over2[2, 3] += pre2
+            for seed in _seeds(arm.target):
+                q_o, ok_ = kin.ik(T_over2, seed)
+                if not ok_:
+                    continue
+                q_r, ok_ = kin.ik(T_rel2, q_o)
+                if not ok_:
+                    continue
+                room2 = clear.clearance(q_r, fixture)[0]
+                cost2 = (float(np.abs(q_o - arm.target).max() + np.abs(q_r - q_o).max()) + (extra2[0] if extra2 else 0.0)
+                         + (0.0 if room2 > 0.005 else 10.0 + 100.0 * (0.005 - room2)))
+                if alt is None or cost2 < alt[0]:
+                    alt = (cost2, q_o, q_r)
+        if alt is not None:
+            _, q_over, q_rel = alt
+            mode, hang_drop = "", 0.0
+            room_, limit_ = kin.safety_margin(np.asarray(obs["joint_pos"], float))
+            log(f"the pose for hanging could not be reached: carried down, at step {step()} (room inside the limits {room_ * 1000:.0f} mm at {limit_}; "
+                f"joints {np.round(np.degrees(np.asarray(obs['joint_pos'], float)), 0)}; {getattr(arm, 'held_note', '')})")
+            ok = yield from travel(arm, route(arm.target, q_over, fixture, command=g.held, held=held, others=others), g.closed,
+                                   tol=0.06, last_tol=0.01, free=free)
+            obs = yield arm.hold(), g.closed
     if getattr(g, "reading", None) is not None and obs["gripper"] < g.reading - 0.05:
         return "failed: the part left the hand on the way"     # the pads have closed past it
     shift = np.zeros(2)
@@ -1457,6 +1493,86 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
                         break
                 log(f"head centred between the pads at step {step()}")
     return None
+
+
+RESEAT = os.environ.get("RC_RESEAT", "0") == "1"                    # take a seated bolt by its head once more and set it down square
+RESEAT_UP_TO = float(os.environ.get("RC_RESEAT_UP_TO", "0.026"))    # bolts no thicker than this (the M30's head does not sit in the chamfer)
+RESEAT_LIFT = float(os.environ.get("RC_RESEAT_LIFT", "0.003"))
+RESEAT_DROP = float(os.environ.get("RC_RESEAT_DROP", "0.0008"))     # let go this far above where it was taken
+RESEAT_BITE = float(os.environ.get("RC_RESEAT_BITE", "0.005"))      # how much of the head's height the pads take
+
+
+def set_again(arm, part, seat, fixture, others, log, step):
+    """Take a bolt that sits in its hole by the top of its head, from straight above, lift it a little, let it hang,
+    set it back down and let go. Returns True when it was done."""
+    ring = float(seat.get("washer", 0.0))
+    chamfer = float(seat.get("chamfer") or 0.0)
+    corner = part["across_flats"] / math.sqrt(3.0)
+    sink = 0.0 if ring else float(np.clip(0.5 * seat["diameter"] + chamfer - corner, 0.0, chamfer))
+    proud = part["head_height"] - sink                           # how far the head stands above the block
+    bite = min(RESEAT_BITE, proud - 0.0015)
+    if bite < 0.003:
+        return False
+    head_top = seat["top_z"] + ring + proud
+    wide = kin.command_for_gap(min(0.124, 2 * corner + 0.014))
+    tight = kin.command_for_gap(max(0.0, part["across_flats"] - 0.002))
+    best = None
+    for yaw in np.radians(np.arange(0.0, 180.0, 30.0)):
+        R = _rot_z(yaw) @ kin.look(-UP, [0.0, 1.0, 0.0])
+        T = kin.pose(R, [seat["xy"][0], seat["xy"][1], 0.0])
+        T[2, 3] = (head_top - bite) - pads_lowest(T, tight)
+        over = T.copy()
+        over[2, 3] += 0.05
+        for seed in _seeds(arm.target):
+            q_over, ok = kin.ik(over, seed)
+            if not ok:
+                continue
+            q_grip, ok = kin.ik(T, q_over)
+            if not ok or min(kin.safety_margin(q_over)[0], kin.safety_margin(q_grip)[0]) < 0.04:
+                continue
+            near = clear.clearance(q_grip, None, command=wide, others=others)[0] if others else 1.0
+            if others and near < 0.0 and near < clear.clearance(q_grip, None, command=wide)[0] - 1e-6:
+                continue                                      # the open fingers would come down on a neighbour
+            cost = float(np.abs(q_over - arm.target).max())
+            if best is None or cost < best[0]:
+                best = (cost, q_over, q_grip, T)
+    if best is None:
+        return False
+    _, q_over, q_grip, T = best
+    lifted, down = T.copy(), T.copy()
+    lifted[2, 3] += RESEAT_LIFT
+    down[2, 3] += RESEAT_DROP
+    q_lift, ok1 = kin.ik(lifted, q_grip)
+    q_down, ok2 = kin.ik(down, q_grip)
+    if not (ok1 and ok2):
+        return False
+    free = lambda a, b: path_clear(a, b, fixture, command=wide, others=others) > 0.015
+    ok = yield from travel(arm, route(arm.target, q_over, fixture, command=wide, others=others), wide, tol=0.05, last_tol=0.008, free=free)
+    if ok:
+        ok = yield from move(arm, q_grip, wide, tol=0.003, speed=0.6, max_steps=30)
+    if not ok:                                                # something in the way: leave the bolt as it is
+        yield from move(arm, q_over, wide, tol=0.03, max_steps=30)
+        return False
+    last = None
+    for _ in range(10):
+        obs = yield arm.hold(), tight
+        if last is not None and abs(obs["gripper"] - last) < 0.004:
+            break
+        last = obs["gripper"]
+    yield from move(arm, q_lift, tight, tol=0.0015, speed=0.3, max_steps=10)
+    for _ in range(3):                                        # it hangs by its head and comes to rest
+        yield arm.hold(), tight
+    yield from move(arm, q_down, tight, tol=0.001, speed=0.2, max_steps=10)
+    enough = kin.command_for_gap(min(0.124, 2 * corner + 0.008)) - 0.01
+    for _ in range(10):
+        obs = yield arm.hold(), wide
+        if obs["gripper"] > enough:
+            break
+    for _ in range(2):
+        yield arm.hold(), wide
+    yield from move(arm, q_over, wide, tol=0.03, max_steps=30)
+    log(f"taken by its head and set down again at step {step()}")
+    return True
 
 
 def _seat_for(world, job):
@@ -1679,6 +1795,13 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     if status != "done":
         for _ in range(4):                                # let go of whatever is in the hand, where it is
             yield arm.hold(), g.open
+        return status
+    if (RESEAT and seat["kind"] == "hole_vertical" and part["shape"] == "bolt" and part["diameter"] <= RESEAT_UP_TO
+            and float(seat.get("washer", 0.0)) == 0.0):
+        yield from move(arm, g.q_retreat, g.open, tol=0.012)
+        near = [s_ for n_, spheres_ in placed.items() if n_ != name for s_ in spheres_]
+        yield from set_again(arm, part, seat, fixture, near, log, world.step)
+        hand[0] = 1.0
         return status
     if not last and seat["kind"] != "tray":      # back out the way we came before going for the next part
         yield from move(arm, g.q_retreat, g.open, tol=0.012)
