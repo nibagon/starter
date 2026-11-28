@@ -3,6 +3,7 @@
 Uses the judged image's torch/transformers versions so the saved model loads at judging time.
 
     modal run training/vlm/modal_train.py::train --run v1 --name ft1 --epochs 2
+    modal run training/vlm/modal_train.py::train --run v1 --name ft2 --init ft1 --edge 1536 --vision-lr-scale 1 --epochs 3
     modal run training/vlm/modal_train.py::evaluate --run v1 --name ft1 --limit 300
 """
 from __future__ import annotations
@@ -45,19 +46,20 @@ def base_dir() -> str:
     return str(Path(snapshot_download(BASE_REPO, allow_patterns=[f"{BASE_SUB}/*"])) / BASE_SUB)
 
 
-def load(path: str):
+def load(path: str, edge: int = 0):
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
     from vlm_common import LONGEST_EDGE
     proc = AutoProcessor.from_pretrained(path)
-    proc.image_processor.size = {"longest_edge": LONGEST_EDGE}
+    if edge or path.rstrip("/").endswith(BASE_SUB):
+        proc.image_processor.size = {"longest_edge": edge or LONGEST_EDGE}
     model = AutoModelForImageTextToText.from_pretrained(path, dtype=torch.float32)
     return proc, model
 
 
 @app.function(gpu="H100", cpu=16, memory=65536, timeout=8 * 3600, volumes={"/data": data, "/runs": runs})
 def train(run: str = "v1", name: str = "ft1", epochs: float = 2.0, lr: float = 2e-5, batch: int = 16,
-          max_steps: int = 0, init: str = "") -> dict:
+          max_steps: int = 0, init: str = "", edge: int = 0, vision_lr_scale: float = 0.25) -> dict:
     import math, time
     import torch
     from PIL import Image
@@ -66,7 +68,8 @@ def train(run: str = "v1", name: str = "ft1", epochs: float = 2.0, lr: float = 2
     data.reload()
     rows = rows_for(run, "train")
     print(f"{len(rows)} training images", flush=True)
-    proc, model = load(init or base_dir())
+    proc, model = load(f"/runs/{init}" if init else base_dir(), edge)
+    print("image size", proc.image_processor.size, flush=True)
     model.cuda().train()
     model.config.use_cache = False
     tok = proc.tokenizer
@@ -89,7 +92,7 @@ def train(run: str = "v1", name: str = "ft1", epochs: float = 2.0, lr: float = 2
     total = max_steps or int(steps_per_epoch * epochs)
     vision = [p for n, p in model.named_parameters() if "vision" in n]
     rest = [p for n, p in model.named_parameters() if "vision" not in n]
-    opt = torch.optim.AdamW([{"params": vision, "lr": lr / 4}, {"params": rest, "lr": lr}], weight_decay=0.01)
+    opt = torch.optim.AdamW([{"params": vision, "lr": lr * vision_lr_scale}, {"params": rest, "lr": lr}], weight_decay=0.01)
     warm = min(200, total // 10)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1.0, (s + 1) / max(1, warm)) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / max(1, total)))))
@@ -121,6 +124,9 @@ def train(run: str = "v1", name: str = "ft1", epochs: float = 2.0, lr: float = 2
     return {"steps": step, "loss": float(loss.item()), "minutes": round((time.time() - t0) / 60, 1)}
 
 
+HIT_PX = 10
+
+
 def iou(a, b) -> float:
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0])); iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
     inter = ix * iy
@@ -141,7 +147,14 @@ def evaluate(run: str = "v1", name: str = "ft1", limit: int = 300, batch: int = 
     proc, model = load(f"/runs/{name}")
     model.to(torch.bfloat16).cuda().eval()
     proc.tokenizer.padding_side = "left"
-    stats = collections.defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0, "pt_err": []})
+    stats = collections.defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0, "pt_err": [], "hit": 0, "kind_hit": 0})
+
+    def anchor(o):
+        return o.get("point") or o.get("head") or ((o["box"][0] + o["box"][2]) / 2, (o["box"][1] + o["box"][3]) / 2)
+
+    def near(g, cands):
+        ga = anchor(g)
+        return min((float(np.hypot(ga[0] - anchor(p)[0], ga[1] - anchor(p)[1])) for p in cands), default=1e9)
     t_gen, samples = 0.0, []
     for s in range(0, len(rows), batch):
         b = rows[s:s + batch]
@@ -161,6 +174,9 @@ def evaluate(run: str = "v1", name: str = "ft1", limit: int = 300, batch: int = 
                 samples.append({"image": r["image"], "pred": txt, "gt": r["target"]})
             used = set()
             for g in gt:
+                kind = g["label"].split("_")[0]
+                stats[g["label"]]["hit"] += near(g, [p for p in pred if p["label"] == g["label"]]) <= HIT_PX
+                stats[g["label"]]["kind_hit"] += near(g, [p for p in pred if p["label"].split("_")[0] == kind]) <= HIT_PX
                 best, bj = 0.0, -1
                 for j, p in enumerate(pred):
                     if j not in used and p["label"] == g["label"]:
@@ -182,7 +198,8 @@ def evaluate(run: str = "v1", name: str = "ft1", limit: int = 300, batch: int = 
     for lab, st in sorted(stats.items()):
         tp, fp, fn = st["tp"], st["fp"], st["fn"]
         table[lab] = {"precision": round(tp / max(1, tp + fp), 3), "recall": round(tp / max(1, tp + fn), 3),
-                      "n": tp + fn, "median_point_err_px": round(float(np.median(st["pt_err"])), 1) if st["pt_err"] else None}
+                      "n": tp + fn, f"point_hit@{HIT_PX}px": round(st["hit"] / max(1, tp + fn), 3),
+                      f"kind_hit@{HIT_PX}px": round(st["kind_hit"] / max(1, tp + fn), 3), "median_point_err_px": round(float(np.median(st["pt_err"])), 1) if st["pt_err"] else None}
     tp = sum(s["tp"] for s in stats.values()); fp = sum(s["fp"] for s in stats.values()); fn = sum(s["fn"] for s in stats.values())
     res = {"images": len(rows), "precision": round(tp / max(1, tp + fp), 3), "recall": round(tp / max(1, tp + fn), 3),
            "gen_s_per_image": round(t_gen / max(1, len(rows)), 3), "per_label": table, "samples": samples}

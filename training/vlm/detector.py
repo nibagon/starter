@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import io
 
-from vlm_common import LONGEST_EDGE, PROMPT, messages, parse
+from vlm_common import PROMPT, messages, parse
 
 
 class VLMDetector:
@@ -19,7 +19,6 @@ class VLMDetector:
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.dtype = torch.bfloat16 if self.device == "cuda" else torch.float32
         self.proc = AutoProcessor.from_pretrained(path)
-        self.proc.image_processor.size = {"longest_edge": LONGEST_EDGE}
         self.proc.tokenizer.padding_side = "left"
         self.model = AutoModelForImageTextToText.from_pretrained(path, dtype=self.dtype).to(self.device).eval()
         self.max_new_tokens = max_new_tokens
