@@ -173,19 +173,40 @@ def fit_pose(fixture,images,cameras):
         return value
     seeds=[fixture.nominal+[x,y,a] for x in (-.04,0,.04) for y in (-.04,0,.04)
            for a in np.deg2rad([-16,-8,0,8,16])]
-    best=None
-    for seed in sorted(seeds,key=box_error)[:3]:
-        # Absolute finite differences keep float32 polygon distances resolvable.
-        def jac(p):
-            base=residual(p)
-            delta=np.array([.00015,.00015,.0007])
-            return np.column_stack([(residual(p+v)-base)/d for v,d in zip(np.diag(delta),delta)])
-        span=np.array([.085,.085,np.deg2rad(27)])
-        fit=least_squares(residual,seed,jac=jac,bounds=(fixture.nominal-span,fixture.nominal+span),
-                          x_scale=[.04,.04,.2],loss="soft_l1",f_scale=2.,max_nfev=24)
-        if best is None or fit.cost<best.cost:
-            best=fit
-    return dict(pose=best.x,median_px=float(np.median(abs(best.fun))),views=len(obs))
+    def jac(p):
+        base=residual(p)
+        delta=np.array([.00015,.00015,.0007])
+        return np.column_stack([(residual(p+v)-base)/d for v,d in zip(np.diag(delta),delta)])
+    def refine(seed,span):
+        return least_squares(residual,seed,jac=jac,bounds=(fixture.nominal-span,fixture.nominal+span),
+                             x_scale=[.04,.04,.2],loss="soft_l1",f_scale=2.,max_nfev=24)
+    def contour_error(p):
+        uv=fixture.world(fixture.solid,p)
+        values=np.concatenate([abs(o.contour_residual(o.camera.pixels(uv),fixture)) for o in obs])
+        return float(np.median(values)) if len(values) else np.inf
+    span=np.array([.085,.085,np.deg2rad(27)])
+    best=min((refine(seed,span) for seed in sorted(seeds,key=box_error)[:3]),key=lambda fit:fit.cost)
+    if abs(best.x[2]-fixture.nominal[2])>np.deg2rad(22) or contour_error(best.x)>1.75:
+        span=np.array([.105,.105,np.deg2rad(48)])
+        # Refine starts on both sides of the public range. The signed exterior
+        # contour distinguishes the wide rotations whose bounding boxes coincide.
+        wide=[fixture.nominal+[x,y,a] for x in (-.06,0,.06) for y in (-.06,0,.06)
+              for a in np.deg2rad([-40,-30,30,40])]
+        short=sorted(wide,key=box_error)[:8]
+        trials=[best.x,*sorted(short,key=lambda p:contour_error(p)+.04*box_error(p))[:3]]
+        best=min([best,*[refine(seed,span) for seed in trials]],key=lambda fit:fit.cost)
+    centre_error=contour_error(best.x)
+    median=float(np.median(abs(best.fun)))
+    coverage=[]
+    for o in obs:
+        uv=np.rint(o.camera.pixels(fixture.world(fixture.solid,best.x))).astype(np.int32)
+        silhouette=np.zeros_like(o.mask)
+        for group in fixture.cuboids:
+            cv2.fillConvexPoly(silhouette,cv2.convexHull(uv[group]),1)
+        coverage.append(np.count_nonzero(o.mask&silhouette)/max(1,np.count_nonzero(silhouette)))
+    visible=float(max(coverage))
+    poor=centre_error>2.5 or median>1.4 or visible<.64 or bool(np.any(np.abs(best.x-fixture.nominal)>.98*span))
+    return dict(pose=best.x,median_px=median,contour_px=centre_error,visible=visible,views=len(obs),poor=poor)
 
 
 def register_side(fixture, image, nominal, pose):
@@ -210,4 +231,7 @@ def register_side(fixture, image, nominal, pose):
         return np.column_stack([(residual(delta+v)-r)/s for v,s in zip(np.diag(step),step)])
     span=np.r_[[.045]*3,[.07]*3]
     fit=least_squares(residual,np.zeros(6),jac=jac,bounds=(-span,span),loss="soft_l1",f_scale=2.,max_nfev=25)
+    if np.any(abs(fit.x)>.92*span) or np.median(abs(fit.fun[:-6]))>1.4:
+        wide=np.r_[[.085]*3,[.16]*3]
+        fit=least_squares(residual,fit.x,jac=jac,bounds=(-wide,wide),loss="soft_l1",f_scale=2.,max_nfev=32)
     return camera(fit.x)

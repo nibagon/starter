@@ -26,7 +26,7 @@ DT = 0.05
 # flange speed is held to this.
 FLANGE_LIMIT = float(os.environ.get("RC_FLANGE_SPEED", "0.44"))
 BOX_KEEP = 0.012         # m (0.3 m per rad for the two joint ranges): a step that would go nearer a limit than this is not taken
-RANGE_MARGIN = 0.05      # rad kept from the ends of the shoulder pan and elbow ranges
+RANGE_MARGIN = kin.JOINT_KEEP   # rad the commanded target keeps from the ends of the shoulder pan and elbow ranges
 
 
 def _stop_distance(u):

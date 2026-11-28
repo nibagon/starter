@@ -35,6 +35,7 @@ SAFE_X, SAFE_Y, SAFE_Z_MIN = (-0.50, 0.95), (-0.60, 0.45), -0.20     # box on ev
 J1_RANGE = (float(HOME_Q[0]) - 1.5707963, float(HOME_Q[0]) + 1.5707963)
 J3_RANGE = (-2.7925268, -0.5235988)                                   # -160 .. -30 degrees
 FLANGE_STOP = 0.6                                                     # m/s at wrist 3's origin
+JOINT_KEEP = 0.008                                                    # rad kept from the ends of the J1 and J3 ranges (0.46 deg)
 
 
 def _rot(axis, angle):
@@ -65,13 +66,14 @@ def flange(q):
 
 def safety_margin(q):
     """How far a pose is inside the real arm's safety limits (metres; negative: outside) and which limit is nearest.
-    Joint ranges count as 0.3 m per radian."""
+    A joint range counts as 2 cm at JOINT_KEEP from its end (the clearance checks keep 2 cm from a limit) and 0.5 m
+    per radian from there, so that a pose a degree inside its range is usable and one at the end is not."""
     pts = np.array([f[:3, 3] for f in frames(q)])
     best = (float(pts[:, 2].min()) - SAFE_Z_MIN, "safety box, bottom")
     for value, name in ((float(pts[:, 0].min()) - SAFE_X[0], "safety box, back"), (SAFE_X[1] - float(pts[:, 0].max()), "safety box, front"),
                         (float(pts[:, 1].min()) - SAFE_Y[0], "safety box, right"), (SAFE_Y[1] - float(pts[:, 1].max()), "safety box, left"),
-                        (0.3 * min(float(q[0]) - J1_RANGE[0], J1_RANGE[1] - float(q[0])), "shoulder pan range"),
-                        (0.3 * min(float(q[2]) - J3_RANGE[0], J3_RANGE[1] - float(q[2])), "elbow range")):
+                        (0.02 + 0.5 * (min(float(q[0]) - J1_RANGE[0], J1_RANGE[1] - float(q[0])) - JOINT_KEEP), "shoulder pan range"),
+                        (0.02 + 0.5 * (min(float(q[2]) - J3_RANGE[0], J3_RANGE[1] - float(q[2])) - JOINT_KEEP), "elbow range")):
         if value < best[0]:
             best = (value, name)
     return best
