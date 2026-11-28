@@ -41,7 +41,7 @@ image = (
 app = modal.App("rc-eval", image=image)
 
 
-@app.function(cpu=2, memory=8192, timeout=60 * 60, max_containers=50)
+@app.function(cpu=2, memory=8192, timeout=60 * 60, max_containers=int(os.environ.get("RC_MAX_CONTAINERS", "50")))
 def batch(jobs: list[tuple[str, str, int]], weights: str, policy: str = "ours", env: str = "") -> list[dict]:
     """Several episodes in one container: the policy loads once. Rendering is lazy and an episode ends once the
     policy has held still for 32 steps (see eval_episode.py), so most episodes take seconds, not minutes."""

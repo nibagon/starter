@@ -29,6 +29,14 @@ def seat_packets(fixture,pose):
 
 def clauses(sentence):
     text=sentence.lower().replace("-"," ")
+    # In these constructions the bolt is the support. Put the moved object
+    # first so downstream source recovery also sees the intended part kind.
+    text=re.sub(r"\b(?:cap|fit|cover)\s+([^,;.]*?\bbolt\b[^,;.]*?)\s+with\s+([^,;.]*?\bwasher\b[^,;.]*?)(?=\s+(?:and|then)\b|[,;.]|$)",
+                r"place \2 on \1",text)
+    text=re.sub(r"\b(?:on|over|onto|around)\s+([^,;.]*?\bbolt\b[^,;.]*?),\s*(?:place|put|slide|slip|fit|set|lower)\s+([^,;.]*?\bwasher\b[^,;.]*?)(?=\s+(?:and|then)\b|[,;.]|$)",
+                r"place \2 on \1",text)
+    text=re.sub(r"\bhex(?:agonal)?\s+(?:seat|slot|socket|opening)\b","hex pocket",text)
+    text=re.sub(r"\b(?:round|circular|cylindrical)\s+(?:seat|slot|socket|opening)\b","hole",text)
     text=re.sub(r"\b(smaller|larger|shorter|longer|smallest|largest|middle) of (?:the )?(?:two |three )?(bolts|nuts|washers)\b",
                 lambda m:m[1]+" "+m[2][:-1],text)
     prefix=re.match(r"\s*(before|after)\s+([^,]+),\s*(.+)",text)
@@ -104,11 +112,11 @@ def goal_evidence(part,seat,goal_masks,goal_cameras):
 
 
 def described_size(phrase, noun):
-    match=re.search(r"\b(small\w*|short\w*|thin\w*|tiniest|little|medium|middle|mid[- ]sized|larg\w*|long\w*|big\w*|wide\w*)(?:[- ]sized)?\s+(?:(?:hex|vertical|matching|standing)\s+)?(?:"+noun+r")\b",phrase)
+    match=re.search(r"\b(small\w*|short\w*|thin\w*|tiny|tinier|tiniest|narrow\w*|slim\w*|light(?:er|est)?|little|medium|middle|mid[- ]sized|larg\w*|long\w*|big\w*|wid(?:e|er|est)|tall\w*|thick\w*|fat(?:ter|test)?|heavy|heavier|heaviest)(?:[- ]sized)?\s+(?:(?:hex|vertical|matching|standing)\s+)?(?:"+noun+r")\b",phrase)
     if not match:
         return None
     adjective=match.group(1)
-    if adjective.startswith(("small","short","little","thin","tiniest")):return "small"
+    if adjective.startswith(("small","short","little","thin","tin","narrow","slim","light")):return "small"
     if adjective.startswith(("medium","middle","mid")):return "middle"
     return "large"
 
@@ -116,6 +124,34 @@ def described_size(phrase, noun):
 def ordered_size(values, which):
     sizes=sorted(set(values))
     return sizes[0] if which=="small" else sizes[-1] if which=="large" else sizes[len(sizes)//2]
+
+
+def standing_destination(phrase):
+    # A description of the starting bolt is also common in tray instructions.
+    phrase=re.sub(r"\b(?:upright|vertical|inverted|standing|head down|upside down)\s+"
+                  r"(?:(?:small|large|smaller|larger|m\d+)\s+)?bolts?\b","bolt",phrase)
+    phrase=re.sub(r"\bbolt\s+(?:(?:that|which)\s+is\s+|currently\s+)"
+                  r"(?:standing(?:\s+on its head)?|upright|vertical|inverted)\b","bolt",phrase)
+    phrase=re.sub(r"\b(?:not|never)\s+(?:be\s+)?(?:stand(?:ing)?|upright|vertical(?:ly)?|inverted)\b","",phrase)
+    return bool(re.search(r"\bstand(?:ing)?\b|\bupright\b|on (?:its|the) head|\bhead down\b|"
+                          r"\bupside down\b|\bvertical(?:ly)?\b|\bon end\b|\binverted\b",phrase))
+
+
+def unresolved_after_images(missing, plans, parts):
+    if not missing:
+        return missing
+    by_id={p["id"]:p["kind"] for p in parts}
+    available=[by_id[g["part"]] for g in plans if g.get("image_verified")]
+    remaining=[]
+    for phrase in missing:
+        kinds=[k for k,_ in clauses(phrase) if k]
+        if len(kinds)==1 and kinds[0] in available:
+            available.remove(kinds[0])
+        elif not kinds and len(missing)==1 and len(available)==1:
+            available.clear()
+        else:
+            remaining.append(phrase)
+    return remaining
 
 
 def fits(part,seat):
@@ -159,8 +195,14 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
         expanded.extend([(kind,phrase)]*count)
     washer_ids={p["id"] for p in parts if p["kind"]=="washer"}
     for index,(kind,phrase) in enumerate(expanded):
-        family="tray" if "tray" in phrase and not re.search(r"hole|bore|pocket",phrase) else (
-            "hex_pocket" if "pocket" in phrase or "recess" in phrase else "hole_vertical" if re.search(r"hole|bore",phrase) else None)
+        # A tray used as a landmark in a source or support selector is not the destination.
+        destination=re.sub(r"\b(?:near\w*|clos\w*|far\w*|furth\w*)(?:\s+(?:bolt|nut|washer))?\s+(?:(?:from|to)\s+)?(?:the\s+)?(?:tray|robot)\b","",phrase)
+        family="tray" if "tray" in destination and not re.search(r"hole|bore|pocket",destination) else (
+            "hex_pocket" if "pocket" in destination or "recess" in destination else "hole_vertical" if re.search(r"hole|bore",destination) else None)
+        if family is None and kind in ("bolt","nut","washer"):
+            generic=re.search(r"\b(?:its(?: matching)?|matching|smallest|middle|largest|\d+\s*mm)\s+(?:opening|seat|socket|slot)\b|\b(?:opening|seat|slot|socket)\s+sized for it\b",destination)
+            if generic:
+                family="hex_pocket" if kind=="nut" else "hole_vertical"
         washer_on=(kind=="washer" and "bolt" in phrase and re.search(r"on|over|around|onto|shank",phrase) and family is None)
         pronoun=kind=="bolt" and re.search(r"\bthrough it\b",phrase)
         previous=expanded[index-1] if index else (None,None)
@@ -257,10 +299,23 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
             item["text_actor"]=named[0]["id"]
         if washer_on:
             supports=[p for p in parts if p["kind"]=="bolt" and p["rot"][2,0]<-.7]
+            thread=re.search(r"\bm(\d+)(?:x\d+)?\s+(?:standing\s+)?bolt\b|\bbolt\s+m(\d+)\b",phrase)
+            if thread:
+                number=next(n for n in thread.groups() if n)
+                supports=[p for p in supports if re.search(r"_m"+number+r"(?:x|$)",p["catalogue"])]
             adjective=described_size(phrase,"bolt")
             if supports and adjective:
                 wanted=ordered_size([size(p) for p in supports],adjective)
                 supports=[p for p in supports if size(p)==wanted]
+            location=re.search(r"\bbolt\s+(?:that is\s+)?(near\w*|clos\w*|far\w*|furth\w*)\s+(?:(?:from|to)\s+)?(?:the\s+)?(tray|robot)\b",phrase)
+            if location is None:
+                location=re.search(r"\b(near\w*|clos\w*|far\w*|furth\w*)\s+(?:standing\s+)?bolt\s+(?:(?:from|to)\s+)?(?:the\s+)?(tray|robot)\b",phrase)
+            if location and len(supports)>1:
+                origin=seats["tray"]["centre_base"][:2] if location[2]=="tray" else [0.,0.]
+                distances=sorted(((np.linalg.norm(p["pos"][:2]-origin),i) for i,p in enumerate(supports)),
+                                 reverse=location[1].startswith(("far","furth")))
+                if abs(distances[0][0]-distances[1][0])>=.03:
+                    supports=[supports[distances[0][1]]]
             if len(supports)!=1:
                 missing.append(phrase)
                 continue
@@ -268,7 +323,7 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
         else:
             search=[s for s in seats.values() if s["kind"]==family]
             if family!="tray":
-                adjective=described_size(phrase,"holes?|bores?|pockets?|recess(?:es)?")
+                adjective=described_size(phrase,"holes?|bores?|pockets?|recess(?:es)?|openings?|seats?|sockets?|slots?")
                 dimension="diameter" if family=="hole_vertical" else "across_flats"
                 named=re.search(r"\bm(\d+)\s+(?:hex\s+)?(?:bore|hole|pocket|recess)\b",phrase)
                 measured=re.search(r"\b(\d+(?:\.\d+)?)\s*(?:mm|millimet(?:er|re)s?)\s+(?:hex(?:agonal)?\s+|vertical\s+)?(?:bore|hole|pocket|recess)\b",phrase)
@@ -294,13 +349,13 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
             def seat_score(s):
                 if family=="tray":return 1.
                 bonus=0.
-                if kind in ("nut","bolt") and re.search(r"\b(?:match\w*|own|fits? its size|(?:its|their) (?:hex )?(?:holes?|bores?|pockets?))\b",phrase):
+                if kind in ("nut","bolt") and re.search(r"\b(?:match\w*|own|fits? its size|sized for (?:it|them)|(?:its|their) (?:hex )?(?:holes?|bores?|pockets?|seats?|slots?|openings?|sockets?))\b",phrase):
                     ms=re.search(r"_m(\d+)",part["catalogue"])
                     if ms and s.get("intended_size")=="m"+ms.group(1):bonus+=1.1
                 return bonus+goal_evidence(part,s,goal_masks,goal_cameras)
             picked=max(search,key=seat_score)
             item["seat"]=picked["id"]
-            if kind=="bolt" and family=="tray" and re.search(r"stand|upright|on its head",phrase):
+            if kind=="bolt" and family=="tray" and standing_destination(phrase):
                 item["pose"]="standing"
             if kind=="bolt" and family=="hole_vertical" and ("washer" in phrase or antecedent is not None):
                 washers=[p for p in parts if p["kind"]=="washer"]
