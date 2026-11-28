@@ -1039,7 +1039,7 @@ def look_from_home(arm, world, fixture, log, others=None):
 # being carried down into it: "off", "leaning" (those taken leaning) or "all". Carried down, a bolt that is a
 # millimetre or two off (the fixture is seen 0.3-1.7 mm from where it is) is pushed against the chamfer by the
 # hand, turns between the pads and wedges across the mouth; let go above, it slides in.
-TIP_RELEASE = os.environ.get("RC_TIP_RELEASE", "leaning")
+TIP_RELEASE = os.environ.get("RC_TIP_RELEASE", "off")            # off: let go 5 mm inside the mouth, the opening pads carried two bolts aside onto the block
 TIP_SINK = float(os.environ.get("RC_TIP_SINK", "0.005"))            # how far below the block's top the tip is at that moment
 
 
