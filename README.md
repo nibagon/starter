@@ -22,8 +22,8 @@ tools/   the scripts that wrote and ran them (gen_tasks.py, matrix/gen_hard.py, 
 | `hard_eval` | 47 | Clones of the two public tasks and every 4th task of the other hard packs, played under a harsher variation profile in `hard_eval/profiles/eval.json` (fixture +-6 cm / +-35 deg, cameras +-5 cm / +-4 deg, wide light and tints, 0-4 clutter that may touch the parts). Not a task file: the profile. |
 | `round22_a` | 4 | Hand-written: M24 bolt to its bore with a decoy bolt, M36 nut to its pocket, two bolts in a required order, washer in tray plus nut in pocket. |
 | `round22_b` | 4 | Hand-written: bolt through a washer into the M16 bore, bolt standing on its head in the tray, two nuts in their pockets, washer flat over the M30 bore. |
-| `claude_a` | 4 | Hand-written: largest bolt to its hole, smallest nut to its pocket, washer over a standing bolt, washer then bolt through it into the largest hole. |
-| `astra_mismatch` | 4 | Hand-written mismatches: smaller nut in the larger pocket, medium bolt in the largest hole, M24 nut in the largest pocket, washer over the smallest bore. |
+| `hand_a` | 4 | Hand-written: largest bolt to its hole, smallest nut to its pocket, washer over a standing bolt, washer then bolt through it into the largest hole. |
+| `hand_mismatch` | 4 | Hand-written mismatches: smaller nut in the larger pocket, medium bolt in the largest hole, M24 nut in the largest pocket, washer over the smallest bore. |
 
 Total: 386 tasks. The `matrix_*` and `hard_*` tasks have `"visibility": "public"`; the four hand-written packs use
 `"visibility": "hidden"` with a `wire_id`. `HARD_INDEX.md` is the index `gen_hard.py` writes; it also mentions
@@ -93,3 +93,5 @@ All five hard-code Windows paths that a teammate must change:
 The usage lines in the docstrings also name `D:\Hackathon\rcsim\rc_engine_env\Scripts\python.exe` (the engine's
 Python environment) and example pack and log folders under `D:/Hackathon/rcsim/`. `run_policy.py` says to
 set `PYTHONPATH=D:\Hackathon\rcsim\mj\vision_cv413` before running it.
+
+Note (28 Nov, afternoon pack): the updated engine refuses one task, `hard_pairs/q55_on_bolt_on_bolt_free.json`, because a spawn area reaches outside its new limits, and it then refuses the whole folder. Remove that file (or load the tasks one by one) when you use `hard_pairs` with the updated engine.
