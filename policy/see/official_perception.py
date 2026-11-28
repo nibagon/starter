@@ -67,6 +67,8 @@ class OfficialPerception:
         if hashlib.sha256(path.read_bytes()).hexdigest()!=expected_hash:
             raise ValueError("Part-mask weights do not match their manifest")
         self.masks=PartMasks(path)
+        from .official_yolo_hints import load
+        self.hints=load(weights.parent)
         setup=json.loads((weights/"goal_camera.json").read_text())
         self.goal_camera=Camera.with_fovy(np.array(setup["T_base_optical"]),setup["fovy_deg"])
 
@@ -122,6 +124,11 @@ class OfficialPerception:
         masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
         goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
         lists=component_lists(masks,cameras,self.fixture)
+        if self.hints is not None:
+            from .official_yolo_hints import apply
+            before=perf_counter()
+            apply(lists,masks,self.hints.detect(live),self.hints.mode)
+            deadline+=perf_counter()-before
         parts=estimate_parts(masks,cameras,self.fixture,self.catalogue,refine=True,lists=lists,deadline=deadline)
         requested_nut="nut" in obs["instruction"].lower()
         if requested_nut or any(p["kind"] in ("nut","bolt") for p in parts):

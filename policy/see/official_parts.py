@@ -138,6 +138,9 @@ def fit_anchor(index,anchor,kind,all_parts,cameras,bank,table,*,cropped=False):
                     off[:,dim]=mid[dim]-anchor["box"][dim]+uv[:,:,dim].min(1)-view_pixels(camera,centres)[:,dim]
         centres=plane_xy(camera,mid-off,z)
     valid &= (centres[:,0]>.20)&(centres[:,0]<1.18)&(abs(centres[:,1])<.65)
+    only=anchor.get("only")
+    if only and only[0]==kind:
+        valid &= np.asarray(bank["names"])==only[1]
     if not valid.any():return None
     ids=np.arange(H)
     total=np.zeros(H)
