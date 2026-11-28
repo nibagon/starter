@@ -443,8 +443,9 @@ LYING_ROLL = os.environ.get("RC_LYING_ROLL", "1") == "1"         # a lying bolt 
 ROLLED_CLEAR = float(os.environ.get("RC_ROLLED_CLEAR", "-0.006"))
 # A pick held back this near the grasp is taken where the hand stands (the shank is between the pads): by grasp kind,
 # metres, times RC_PICK_SHORT (0 turns it off). Standing, the pads are meant to stop 8 mm above the head: there is room.
-PICK_SHORT = float(os.environ.get("RC_PICK_SHORT", "0.0"))   # off: closing there pressed the hand on the fixture (measured)
-PICK_SHORT_BY = {"bolt leaning": 0.007, "bolt on its head": 0.016, "bolt lying": 0.004}
+PICK_SHORT = float(os.environ.get("RC_PICK_SHORT", "1.0"))
+PICK_SHORT_BY = {"bolt on its head": 0.016}                       # (a leaning M16 5-7 mm short was not between the pads)
+PICK_SHORT_BACK = float(os.environ.get("RC_PICK_SHORT_BACK", "0.004"))   # the hand backs off this far first: nothing pressed while the pads close
 PRE_GRASP = ("failed: could not get to the part",)                # ended before the pads closed: the part was not taken
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
 LYING_ROLL_BELOW = float(os.environ.get("RC_LYING_ROLL_BELOW", "-0.004"))   # when the square grasp's modelled room at the block is below this
@@ -672,11 +673,19 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
     if not ok and stage == "descent" and getattr(g, "rolled", False) and short < ROLLED_SHORT:
         ok = True                                             # rolled, a finger meets the table a few millimetres early: the shank is between the pads
         log(f"{g.kind}: closing there, at step {step()}")
-    taken_short = False
-    if (not ok and stage == "descent" and not getattr(g, "rolled", False)
-            and short < PICK_SHORT * PICK_SHORT_BY.get(g.kind, 0.0)):
-        ok = taken_short = True
-        log(f"{g.kind}: held back {short * 1000:.0f} mm from the grasp; closing there, at step {step()}")
+    if not ok and stage == "descent" and not getattr(g, "rolled", False) and short < PICK_SHORT * PICK_SHORT_BY.get(g.kind, 0.0):
+        here = kin.palm(np.asarray(obs["joint_pos"], float))
+        off = g.T_pick[:3, 3] - here[:3, 3]
+        along = float(off @ g.approach)
+        aside = float(np.linalg.norm(off - g.approach * along))
+        if along > -0.001 and aside < 0.003:                  # short along the way down, not beside it
+            back = here.copy()
+            back[:3, 3] -= g.approach * PICK_SHORT_BACK
+            q_back, found = kin.ik(back, np.asarray(obs["joint_pos"], float))
+            if found:
+                yield from move(arm, q_back, g.open, tol=0.002, max_steps=8)
+                ok = True
+                log(f"{g.kind}: held back {short * 1000:.0f} mm from the grasp; backed off {PICK_SHORT_BACK * 1000:.0f} mm and closing there, at step {step()}")
     if not ok:
         return "failed: could not get to the part"
     last = None
@@ -685,17 +694,6 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
         if last is not None and abs(obs["gripper"] - last) < 0.004:
             break
         last = obs["gripper"]
-    if taken_short:
-        # is anything between the pads? Asked to close 12 mm further they stay where they are on a part
-        at, tighter = float(obs["gripper"]), kin.command_for_gap(max(0.0, g.width - 0.016))
-        for _ in range(3):
-            probe = yield arm.hold(), tighter
-        if float(probe["gripper"]) < at - 0.03:
-            for _ in range(4):
-                yield arm.hold(), g.open
-            log(f"{g.kind}: nothing between the pads there (reading {probe['gripper']:.3f} after {at:.3f}), at step {step()}")
-            return "failed: could not get to the part"
-        obs = yield arm.hold(), g.closed
     g.took(kin.palm(obs["joint_pos"]))
     g.reading = float(obs["gripper"])                         # what the gripper reads with the pads on the part
     log(f"{g.kind}: closed at {obs['gripper']:.3f} (expected {g.held:.3f}) at step {step()}")
