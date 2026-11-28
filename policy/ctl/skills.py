@@ -443,7 +443,7 @@ LYING_ROLL = os.environ.get("RC_LYING_ROLL", "1") == "1"         # a lying bolt 
 ROLLED_CLEAR = float(os.environ.get("RC_ROLLED_CLEAR", "-0.006"))
 # A pick held back this near the grasp is taken where the hand stands (the shank is between the pads): by grasp kind,
 # metres, times RC_PICK_SHORT (0 turns it off). Standing, the pads are meant to stop 8 mm above the head: there is room.
-PICK_SHORT = float(os.environ.get("RC_PICK_SHORT", "1.0"))
+PICK_SHORT = float(os.environ.get("RC_PICK_SHORT", "0.0"))   # off: closing there pressed the hand on the fixture (measured)
 PICK_SHORT_BY = {"bolt leaning": 0.007, "bolt on its head": 0.016, "bolt lying": 0.004}
 PRE_GRASP = ("failed: could not get to the part",)                # ended before the pads closed: the part was not taken
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
