@@ -1,0 +1,74 @@
+{
+ "task_id": "u24_nuts_washer",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Put the nuts and the washer in the tray.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7503,
+     -0.0446
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.628,
+     -0.0956
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "c",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.84,
+     -0.29
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "a",
+   "seat": "tray"
+  },
+  {
+   "part": "b",
+   "seat": "tray"
+  },
+  {
+   "part": "c",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false
+}

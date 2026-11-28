@@ -90,6 +90,8 @@ def main():
     ap.add_argument("--max_steps", type=int, default=600)
     ap.add_argument("--out", default="")
     ap.add_argument("--summary", default="")
+    ap.add_argument("--profile", default="public", choices=["public", "eval"],
+                    help="eval: the pack's own profiles/eval.json (our guess at the wider judged variation)")
     args = ap.parse_args()
     if args.summary:
         return summary(args.summary)
@@ -133,14 +135,14 @@ def main():
         env = catalog.make(task)
         pass                                             # pictures are rendered: the policy works from them
         for seed in seeds:
-            raw = env.reset(seed)
+            raw = env.reset(seed) if args.profile == "public" else env.reset(seed, {"profile": args.profile})
             names = [tp.name for tp in env.task.parts]
             start = {n: truth(env, n) for n in names}
             goals = [{"part": g.part, "seat": g.seat or "", "on": g.on or "", "pose": g.pose or "", "shape": start[g.part]["shape"],
                       "catalogue": start[g.part]["catalogue"]} for g in env.task.goals]
             for g in goals:
                 g["kind"] = kind_of(g)
-            log, result, first, spent, idle = io.StringIO(), None, True, 0.0, 0
+            log, result, first, spent, idle, fixture_seen = io.StringIO(), None, True, 0.0, 0, None
             while env.step_count < args.max_steps:
                 body = encode_obs(env.spec, env.step_count, raw, 90)
                 body["episode_id"] = f"{task}-{seed}"
@@ -153,6 +155,10 @@ def main():
                 if first:                                     # what the policy saw and decided, against the truth
                     first = False
                     seen = {}
+                    try:
+                        fixture_seen = [round(float(v), 4) for v in policy.world.fixture()]
+                    except Exception:
+                        fixture_seen = None
                     try:
                         for pid in policy.world.parts():
                             p = policy.world.part(pid)
@@ -203,13 +209,28 @@ def main():
                 idle = idle + 1 if action.get("type") == "action_chunk" else 0
                 if result.done or idle >= 2:                  # the routine has ended and nothing moved for 32 steps: no point in waiting
                     break
+            for g in goals:                                   # where each goal part ended, against its seat (truth)
+                try:
+                    end = truth(env, g["part"])
+                    g["end_z_mm"] = round(float(end["p"][2] + 0.187) * 1000, 1)        # above the table
+                    k = 0 if g["shape"] == "bolt" else 2
+                    g["end_tilt_deg"] = round(math.degrees(math.acos(min(1.0, abs(float(end["R"][2, k]))))), 1)
+                    if g["seat"]:
+                        seat = env.seats[g["seat"]]
+                        g["end_off_mm"] = [round(float(end["p"][0] - seat.xy[0]) * 1000, 1), round(float(end["p"][1] - seat.xy[1]) * 1000, 1)]
+                        g["seat_top_mm"] = round(float(seat.top_z - cell.BASE_Z + 0.187) * 1000, 1)
+                    g["met"] = bool(env._goal_ok(env.task.goals[goals.index(g)]))
+                except Exception as exc:
+                    g["end_error"] = f"{type(exc).__name__}: {exc}"
             peaks = getattr(env, "safety_peaks", {}) or {}
             notes = [l[5:] for l in log.getvalue().splitlines() if l.startswith("[rc] ") and ("->" in l or "failed" in l or "skipped" in l or "look" in l)]
             row = {"task": task, "seed": seed, "instruction": env.episode.instruction, "success": bool(result.success), "score": round(float(result.score), 2),
                    "steps": int(env.step_count), "quality": round(float(result.quality), 3), "limit": str(result.quality_limit or ""),
                    "jobs_ok": bool(jobs_ok), "issued": [list(map(str, x)) for x in issued], "goals": goals, "notes": notes,
                    "force": round(float(peaks.get("tcp_force_n", 0.0))), "power": round(float(peaks.get("power_w", 0.0))), "act_s": round(spent, 1),
-                   "stop": getattr(env, "protective_stop", None)}
+                   "stop": getattr(env, "protective_stop", None), "profile": args.profile,
+                   "fixture": [round(float(v), 4) for v in (env.fixture_pose.x, env.fixture_pose.y, env.fixture_pose.yaw)],
+                   "fixture_seen": fixture_seen}
             line = json.dumps(row)
             if out:
                 out.write(line + "\n")

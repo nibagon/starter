@@ -21,6 +21,8 @@ import numpy as np  # noqa: E402
 
 from rc_engine.schema import JointDelta, encode_obs  # noqa: E402
 from rc_engine.packs import load_packs  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run_pack import watch_limits  # noqa: E402
 from rc_engine.tasks import builtin_catalog  # noqa: E402
 
 from policy.main import RCPolicy  # noqa: E402
@@ -54,6 +56,7 @@ def run(policy, env, task, seeds, args):
     scores, act_seconds = [], []
     for seed in seeds:
         raw = env.reset(seed)
+        peak = watch_limits(env)
         frames, result, spent = [], None, 0.0
         while env.step_count < args.max_steps:
             body = encode_obs(env.spec, env.step_count, raw, 90)
@@ -79,6 +82,7 @@ def run(policy, env, task, seeds, args):
         stop = getattr(env, "protective_stop", None)
         if stop:
             q += f", PROTECTIVE STOP {stop.get('limit')} {stop.get('value')} at step {stop.get('step')}"
+        q += f", flange peak {peak['v']:.2f} m/s, box room {peak['room'] * 100:.0f} cm"
         print(f"== {args.task} seed {seed}: {'SUCCESS' if ok else 'no'} in {env.step_count} steps, score {result.score:.1f}{q}, "
               f"policy time {spent:.1f} s", flush=True)
         if args.video and frames:

@@ -1,0 +1,64 @@
+{
+ "task_id": "u24_two_holes",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instruction": "Insert both bolts into their matching holes.",
+ "parts": [
+  {
+   "id": "a",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.7185,
+     -0.0418
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "b",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.8836,
+     0.0128
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "a",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "b",
+   "seat": "bore_m24"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  }
+ ]
+}
