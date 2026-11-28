@@ -22,6 +22,7 @@ from .official_washer import moved_washer
 from .official_table_registration import raster,table_camera
 from .official_washer_pose import fit_washer_ring
 from .official_nut_pose import edge_maps, fit_nut
+from . import mesh_nut
 from .official_nut_yaw import observe_nut_yaw
 from .official_bolt_pose import fit_bolt, refine_standing_tip
 from .official_parts import Catalogue, component_lists, estimate_parts, nut_alternatives, refine_flat_washer, work_roi, yaw_rot
@@ -68,6 +69,8 @@ class OfficialPerception:
         setup=json.loads((weights/"goal_camera.json").read_text())
         self.goal_camera=Camera.with_fovy(np.array(setup["T_base_optical"]),setup["fovy_deg"])
         self.hints=yolo_hints.load(weights.parent)
+        self.mesh_nuts=mesh_nut.MeshNuts(assets)
+        self._masks=None
         from .. import planner as planner_stage
         planner_stage.load(weights.parent)
 
@@ -86,6 +89,13 @@ class OfficialPerception:
             return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,unresolved=[f"observation unavailable ({type(exc).__name__})"],
                         seconds=perf_counter()-start)
 
+    def _mesh_rigid(self,p,cameras,edges,lists):
+        mesh=self.mesh_nuts.meshes.get(p["catalogue"])
+        if mesh is None:
+            return p
+        lying=p["kind"]=="bolt" and abs(np.asarray(p["rot"])[2,0])<.5
+        return mesh_nut.refine_rigid(p,mesh,cameras,edges,self._masks,lists,turn=lying,flip=lying)
+
     def _fit_nut(self,p,cameras,edges,lists):
         mode=set(os.environ.get("RC_FIT","both").split("+"))
         table=self.fixture.table
@@ -97,7 +107,19 @@ class OfficialPerception:
             k=nuts.index(p["catalogue"])
             names=nuts[max(0,k-1):k+2]
         fits=[fit_nut(p|dict(catalogue=n),self.catalogue.specs[n],cameras,edges,table,lists,both=True)|dict(catalogue=n) for n in names]
-        return max(fits,key=lambda q:q["edge_quality"])
+        best=max(fits,key=lambda q:q["edge_quality"])
+        mesh=os.environ.get("RC_MESH","pose+bolt+washer")
+        modes=set(mesh.split("+"))
+        if modes&{"pose","size"} and self._masks is not None:
+            names=[best["catalogue"]]
+            if "size" in modes:
+                nuts=sorted((n for n,s in self.catalogue.specs.items() if s["kind"]=="nut"),key=lambda n:self.catalogue.specs[n]["across_flats"])
+                k=nuts.index(best["catalogue"])
+                names=nuts[max(0,k-1):k+2]
+            refined=mesh_nut.refine(best,names,self.catalogue.specs,self.mesh_nuts,cameras,edges,self._masks,lists,table)
+            if refined is not None:
+                best=refined
+        return best
 
     def _observe(self,obs,start,deadline):
         def exhausted():
@@ -126,6 +148,7 @@ class OfficialPerception:
         masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
         goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
         lists=component_lists(masks,cameras,self.fixture)
+        self._masks=masks
         if self.hints is not None:
             t0=perf_counter()
             yolo_hints.apply(lists,masks,self.hints.detect(live),self.hints.mode)
@@ -140,6 +163,9 @@ class OfficialPerception:
                    if p["kind"]=="bolt" else p for p in parts]
             parts=[self._fit_nut(p,cameras,edges,lists)
                    if p["kind"]=="nut" and perf_counter()<deadline else p for p in parts]
+            if "bolt" in set(os.environ.get("RC_MESH","pose+bolt+washer").split("+")) and self._masks is not None:
+                parts=[self._mesh_rigid(p,cameras,edges,lists) if p["kind"]=="bolt" and perf_counter()<deadline else p
+                       for p in parts]
             def moved_nut(p):
                 evidence=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
                 return max((x for x in evidence if x is not None),default=0.)
@@ -182,6 +208,11 @@ class OfficialPerception:
             if right is not None:views.append((live[2],right))
             parts=[fit_washer_ring(p,self.catalogue.specs[p["catalogue"]],views,table)
                    if p["kind"]=="washer" and perf_counter()<deadline else p for p in parts]
+        if ("washer" in set(os.environ.get("RC_MESH","pose+bolt+washer").split("+")) and self._masks is not None
+                and any(p["kind"]=="washer" for p in parts)):
+            wedges=edge_maps(live)
+            parts=[self._mesh_rigid(p,cameras,wedges,lists) if p["kind"]=="washer" and perf_counter()<deadline else p
+                   for p in parts]
         if (goal_pose=="home" and deadline-perf_counter()>1.2 and
                 np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02 and
                 any(word in obs["instruction"].lower() for word in ("bolt","nut"))):
