@@ -150,11 +150,16 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
                 if re.search(r"\b(?:both|two)\b",phrase[:subject.start()]):count=2
                 elif re.search(r"\bthree\b",phrase[:subject.start()]):count=3
         expanded.extend([(kind,phrase)]*count)
-    for kind,phrase in expanded:
+    washer_ids={p["id"] for p in parts if p["kind"]=="washer"}
+    for index,(kind,phrase) in enumerate(expanded):
         family="tray" if "tray" in phrase and not re.search(r"hole|bore|pocket",phrase) else (
             "hex_pocket" if "pocket" in phrase or "recess" in phrase else "hole_vertical" if re.search(r"hole|bore",phrase) else None)
         washer_on=(kind=="washer" and "bolt" in phrase and re.search(r"on|over|around|onto|shank",phrase) and family is None)
-        through_washer=kind=="bolt" and "washer" in phrase and "through" in phrase
+        pronoun=kind=="bolt" and re.search(r"\bthrough it\b",phrase)
+        previous=expanded[index-1] if index else (None,None)
+        antecedent=next((g for g in reversed(plan) if g["clause"]==previous[1]
+                         and g["part"] in washer_ids and seats.get(g["seat"],{}).get("kind")=="hole_vertical"),None) if pronoun and previous[0]=="washer" else None
+        through_washer=kind=="bolt" and "through" in phrase and ("washer" in phrase or antecedent is not None)
         if through_washer and family is None:
             family="hole_vertical"
         candidates=[p for p in parts if (kind is None or p["kind"]==kind) and p["id"] not in used]
@@ -216,8 +221,7 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
                     wanted=ordered_size([s[dimension] for s in search],adjective)
                     search=[s for s in search if s[dimension]==wanted]
                 elif through_washer and re.search(r"\b(?:that|same) (?:hole|bore)\b",phrase):
-                    washer_ids={p["id"] for p in parts if p["kind"]=="washer"}
-                    antecedents={g["seat"] for g in plan if g["part"] in washer_ids and g["seat"]}
+                    antecedents={antecedent["seat"]} if antecedent else {g["seat"] for g in plan if g["part"] in washer_ids and g["seat"]}
                     if len(antecedents)==1:
                         search=[s for s in search if s["id"] in antecedents]
                 search=[s for s in search if fits(part,s)]
@@ -239,7 +243,7 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
             item["seat"]=picked["id"]
             if kind=="bolt" and family=="tray" and re.search(r"stand|upright|on its head",phrase):
                 item["pose"]="standing"
-            if kind=="bolt" and family=="hole_vertical" and "washer" in phrase:
+            if kind=="bolt" and family=="hole_vertical" and ("washer" in phrase or antecedent is not None):
                 washers=[p for p in parts if p["kind"]=="washer"]
                 assigned=[g["part"] for g in plan if g["seat"]==item["seat"] and any(w["id"]==g["part"] for w in washers)]
                 if len(assigned)==1:item["on"]=assigned[0]

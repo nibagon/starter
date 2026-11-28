@@ -9,7 +9,7 @@ from .official_bolt_pose import fit_bolt, refine_standing_tip
 from .official_fixture import register_side, rigid, wrist
 from .official_nut_pose import edge_maps, fit_nut
 from .official_parts import (component_lists, estimate_parts, pair_iou,
-                                  refine_flat_washer, shape, view_pixels, work_roi)
+                                  refine_flat_washer, shape, view_pixels, work_roi, yaw_rot)
 from .official_perception import CAMERAS, decode
 
 # Radians at the public survey pose, expressed in joint order from proprioception.
@@ -20,6 +20,23 @@ def table_clearance(cloud,fixture,footprint):
     local=(cloud-fixture[:3,3])@fixture[:3,:3]
     half=np.asarray(footprint)*.0005
     return float(np.maximum(local[:,:2].min(0)-half,-local[:,:2].max(0)-half).max())
+
+
+def directed_fit(proposal,vision,pose,cameras,edges,lists):
+    fit=lambda p:fit_bolt(p,vision.catalogue,vision.fixture,pose,cameras,edges,lists)
+    first=fit(proposal)
+    if abs(first["rot"][2,0])>.34:return first
+    reverse=fit(proposal|dict(rot=yaw_rot(np.pi)@proposal["rot"]))
+    def score(p):
+        spec=vision.catalogue.specs[p["catalogue"]]
+        points,sections=shape(spec)
+        cloud=points@p["rot"].T+p["pos"]
+        overlap=[pair_iou(view_pixels(cam,cloud),sections,items[i])
+                 for cam,items,i in zip(cameras,lists,p["refs"]) if i>=0]
+        return .5*p.get("edge_quality",0.)+.5*np.mean(overlap)
+    difference=score(first)-score(reverse)
+    if abs(difference)<.025:return None
+    return first if difference>0 else reverse
 
 
 def observations(vision,obs,expected,deadline):
@@ -45,7 +62,8 @@ def observations(vision,obs,expected,deadline):
         kind=part["kind"]
         spec=vision.catalogue.specs[part["catalogue"]]
         if kind=="bolt":
-            part=fit_bolt(part,vision.catalogue,vision.fixture,pose,cameras,edges,lists)
+            part=directed_fit(part,vision,pose,cameras,edges,lists)
+            if part is None:continue
             spec=vision.catalogue.specs[part["catalogue"]]
             part=refine_standing_tip(part,spec,live[0],cameras[0],vision.fixture.table)
         elif kind=="nut":
@@ -65,6 +83,11 @@ def observations(vision,obs,expected,deadline):
             part=part|dict(pos=.5*(measurements[i]+measurements[j]),rot=np.eye(3))
         points,sections=shape(spec)
         cloud=points@part["rot"].T+part["pos"]
+        if kind=="bolt" and part["refs"][0]<0 and abs(part["rot"][2,0])<.34:
+            # For a lying bolt near the wrist frame edge, the side-camera fits
+            # can agree on the direction but slide along the table by a centimetre.
+            uv=view_pixels(cameras[0],cloud)
+            if np.any(uv.min(0)<[3,3]) or np.any(uv.max(0)>[636,356]):continue
         if table_clearance(cloud,fixture,vision.fixture.spec["footprint"])<.030:continue
         if abs(cloud[:,2].min()-vision.fixture.table)>.008:continue
         overlaps=sorted((pair_iou(view_pixels(cam,cloud),sections,items[i])

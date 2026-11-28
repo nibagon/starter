@@ -152,6 +152,12 @@ class OfficialPerception:
             if right is not None:views.append((live[2],right))
             parts=[fit_washer_ring(p,self.catalogue.specs[p["catalogue"]],views,table)
                    if p["kind"]=="washer" and perf_counter()<deadline else p for p in parts]
+        if (goal_pose=="home" and deadline-perf_counter()>1.2 and
+                np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02 and
+                any(word in obs["instruction"].lower() for word in ("bolt","nut"))):
+            from .official_changed_parts import changed_parts
+            changed_parts(self,parts,live,goal,masks,cameras,
+                          rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]),deadline)
         parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
         for i,p in enumerate(parts):
             p["id"]=f'{p["kind"]}_{i}'
@@ -171,7 +177,9 @@ class OfficialPerception:
             if p["kind"]=="bolt" and (p["axis_margin"] is None or p["axis_margin"]<.012):
                 uncertain.append("directed_axis")
             if p["kind"]=="nut":
-                if abs(R[2,2])>.8:uncertain.append("flat_yaw")
+                if abs(R[2,2])>.8:
+                    uncertain.append("flat_yaw")
+                    if p["refs"][0]<0:uncertain.append("side_only_position")
                 else:
                     uncertain.append("face_normal_sign")
                     out["support_flat_index"]=1
