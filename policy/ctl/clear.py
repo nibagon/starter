@@ -46,8 +46,37 @@ def _box_distance(p, lo, hi):
     return outside + inside
 
 
-def clearance(q, fixture=None):
+def hand_spheres(command):
+    """The pads and the finger links as spheres in the palm frame for a gripper command: (Nx4 homogeneous, radii)."""
+    reach, half = kin.pad_centre_reach(command), 0.5 * kin.clear_gap(command) + 0.00375
+    pts, radii = [], []
+    for side in (-1.0, 1.0):
+        for dz in (-0.022, 0.0, 0.022):
+            pts.append([0.0, side * half, reach + dz, 1.0])
+            radii.append(0.0145)
+        pts.append([0.0, side * (half + 0.012), reach - 0.055, 1.0])     # the link behind the pad
+        radii.append(0.02)
+        pts.append([0.0, side * 0.055, 0.015, 1.0])                      # the knuckle beside the palm
+        radii.append(0.025)
+    return np.array(pts), np.array(radii)
+
+
+def clearance(q, fixture=None, command=None, held=None):
+    """Free space round the arm's body (metres; negative: inside something) and the name of the nearest piece.
+    command: also check the pads and fingers at this gripper command. held: [(x, y, z, radius)] in the palm frame,
+    a part in the hand."""
     pts, radii, names = spheres(q)
+    names = list(names)
+    if command is not None or held:
+        palm = kin.palm(q)
+        if command is not None:
+            hp, hr = hand_spheres(command)
+            pts, radii = np.vstack([pts, (palm @ hp.T).T[:, :3]]), np.concatenate([radii, hr])
+            names += ["fingers"] * len(hr)
+        if held:
+            h = np.array([[x, y, z, 1.0] for x, y, z, _ in held])
+            pts, radii = np.vstack([pts, (palm @ h.T).T[:, :3]]), np.concatenate([radii, [r for *_, r in held]])
+            names += ["held part"] * len(held)
     free = pts[:, 2] - kin.TABLE_Z - radii
     if fixture is not None:
         x, y, yaw = fixture

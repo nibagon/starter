@@ -34,10 +34,58 @@ def hold(gripper: float = 1.0) -> dict[str, Any]:
     return {"type": "joint_delta", "values": [0.0] * 6, "gripper": float(gripper)}
 
 
+class World:
+    """What the controller asks about the scene: the step-0 perception packet, plus a second look at a flat nut's
+    angle from the wrist camera when the hand is above it (the first look can be off by a whole flat)."""
+
+    def __init__(self, base, nut_yaw):
+        self.base, self.nut_yaw = base, nut_yaw
+        self.step_index = 0
+
+    def step(self):
+        return self.step_index
+
+    def fixture(self):
+        return self.base.fixture()
+
+    def part(self, name):
+        return self.base.part(name)
+
+    def seat(self, seat_id):
+        return self.base.seat(seat_id)
+
+    def wants_second_look(self, part, seat):
+        return part["shape"] == "nut" and abs(part["T"][2, 2]) > 0.8 and seat["kind"] == "hex_pocket"
+
+    def refine(self, name, part, seat, obs):
+        raw = obs.get("raw")
+        if raw is None:
+            return None
+        T = np.array(part["T"], float)
+        try:
+            degrees, confidence = self.nut_yaw(raw["images"]["wrist"], raw["proprio"], T[:3, 3], part["catalogue"])
+        except Exception as exc:  # a failed second look must not cost the job
+            print(f"[rc] second look failed: {type(exc).__name__}: {exc}", flush=True)
+            return None
+        if confidence <= 0.0:
+            print(f"[rc] second look at {name}: nothing usable", flush=True)
+            return None
+        yaw = np.radians(degrees)
+        before = np.arctan2(T[1, 0], T[0, 0])
+        turn = (yaw - before + np.pi / 6) % (np.pi / 3) - np.pi / 6        # the same flats, by the nearest sixth of a turn
+        c, s_ = np.cos(turn), np.sin(turn)
+        T[:3, :3] = np.array([[c, -s_, 0.0], [s_, c, 0.0], [0.0, 0.0, 1.0]]) @ T[:3, :3]
+        print(f"[rc] second look at {name}: flats turned by {np.degrees(turn):+.1f} deg (confidence {confidence:.2f})", flush=True)
+        return {**part, "T": T}
+
+
 class RCPolicy(Policy):
     def load(self) -> None:
         from .ctl import kin, motion, skills  # noqa: F401  (imports numpy only)
+        from .see.official_nut_yaw import observe_nut_yaw
         from .see.official_perception import ControllerWorld, OfficialPerception
+
+        self.nut_yaw = observe_nut_yaw
 
         self.kin, self.motion, self.skills = kin, motion, skills
         self.ControllerWorld = ControllerWorld
@@ -53,16 +101,16 @@ class RCPolicy(Policy):
         self.arm = self.motion.Arm()
         self.skill, self.status, self.last_grip = None, "", 1.0
         packet = self.vision.observe(obs)
-        world = self.ControllerWorld(packet)
+        world = World(self.ControllerWorld(packet), self.nut_yaw)
         self.world = world
         goals = packet.get("goals", [])
-        # what the controller can do today: a part into a plain seat. A goal "on" another part or with a required
-        # pose (a standing bolt) is left alone rather than attempted wrongly.
-        jobs = [(g["part"], g["seat"]) for g in goals if g.get("seat") and not g.get("on") and not g.get("pose")]
-        if len(jobs) != len(goals):
-            print(f"[rc] {len(goals) - len(jobs)} goal(s) not supported yet: {[g for g in goals if (g.get('part'), g.get('seat')) not in jobs]}", flush=True)
+        # one job per goal, in the order perception read from the instruction: a part into a seat, optionally "on"
+        # another part (a bolt through a washer, a washer over a standing bolt) or in a required pose (standing)
+        jobs = [{"part": g["part"], "seat": g.get("seat") or "", "on": g.get("on") or "", "pose": g.get("pose") or ""}
+                for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]
         print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}", flush=True)
-        print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; jobs {jobs}; "
+        print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; "
+              f"jobs {[(j['part'], j['seat'] or 'on ' + j['on'], j['pose']) for j in jobs]}; "
               f"unresolved {packet.get('unresolved')}; perception {time.perf_counter() - t0:.2f} s", flush=True)
         if jobs:
             self.skill = self.skills.run_jobs(self.arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True))
@@ -79,7 +127,7 @@ class RCPolicy(Policy):
                 self.world.step_index = int(obs.get("step", 0))
                 p = obs["proprio"]
                 proprio = {"joint_pos": np.asarray(p["joint_pos"], float), "joint_vel": np.asarray(p["joint_vel"], float),
-                           "gripper": float(p["gripper"])}
+                           "gripper": float(p["gripper"]), "raw": obs}
                 try:
                     self.action = self.skill.send(proprio)
                 except StopIteration as stop:

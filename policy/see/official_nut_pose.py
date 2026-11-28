@@ -102,4 +102,9 @@ def fit_nut(part,spec,cameras,maps,table,lists,recover=False):
     if e and initial_edge and not recover:fine_angles=np.array([initial])
     fine=evaluate(e,fine_angles,grid(pos[:2],.001,3))
     val,pos,angle,e=fine
-    return part|dict(pos=pos,rot=rotation(angle,e),edge_quality=val)
+    R=rotation(angle,e)
+    if e:
+        # Label the equivalent flats using the public on_edge spawn convention:
+        # the outward local normal at +60 degrees points into the table.
+        R=R@rotation(-np.pi/3,False)
+    return part|dict(pos=pos,rot=R,edge_quality=val)

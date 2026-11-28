@@ -29,6 +29,12 @@ def decode(value):
 
 
 class OfficialPerception:
+    def verify_held(self,obs,expected_T_base_part,catalogue):
+        """Test a lifted bolt with the step-zero camera calibrations and the loaded pixel classifier."""
+        from .official_held_bolt import verify_held
+        return verify_held(obs,expected_T_base_part,catalogue,masks=self.masks,
+                           side_cameras=getattr(self,"side_cameras",{}))
+
     def __init__(self,assets,weights):
         assets,weights=Path(assets),Path(weights)
         self.fixture=Fixture(assets)
@@ -49,6 +55,7 @@ class OfficialPerception:
     def observe(self,obs):
         """Use JPEG bytes/base64 or native BGR arrays. No task id, seed or scorer fields are read."""
         start=perf_counter()
+        self.side_cameras={}
         live=[decode(obs["images"][c]) for c in CAMERAS]
         goal=[decode(obs["goal"][c]) for c in CAMERAS]
         camera=wrist(obs["proprio"])
@@ -60,6 +67,8 @@ class OfficialPerception:
         for i,n in enumerate(CAMERAS[1:],1):
             nominal=self.fixture.cameras[n]
             estimated=register_side(self.fixture,live[i],nominal,pose)
+            if estimated is not None:
+                self.side_cameras[n]=estimated
             cameras.append(estimated if estimated is not None else nominal)
         goal_cameras=[self.goal_camera,*cameras[1:]]
         masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
@@ -110,6 +119,8 @@ class OfficialPerception:
             if p["kind"]=="nut":
                 if abs(R[2,2])>.8:uncertain.append("flat_yaw")
                 else:
+                    uncertain.append("face_normal_sign")
+                    out["support_flat_index"]=1
                     out["support_flat_normal_base"]=[0.,0.,-1.]
                     out["support_flat_normal_local"]=(-R[2]).tolist()
             if p["kind"]=="washer":uncertain.append("yaw_unobservable")
@@ -150,7 +161,7 @@ class ControllerWorld:
         dims={k:p["dimensions"].get(k,0.) for k in ("diameter","length","head_height","across_flats","thickness","outer_diameter","hole")}
         return dict(T=np.array(p["T_base_part"]),shape=p["kind"],catalogue=p["catalogue"],**dims,
                     confidence=p["confidence"],uncertain=p["uncertain"],
-                    **{key:np.asarray(p[key]) for key in ("support_flat_normal_base","support_flat_normal_local") if key in p})
+                    **{key:p[key] for key in ("support_flat_index","support_flat_normal_base","support_flat_normal_local") if key in p})
 
     def seat(self,seat_id):
         s=self.packet["seats"][seat_id]
