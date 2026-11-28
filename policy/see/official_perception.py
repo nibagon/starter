@@ -12,6 +12,8 @@ import numpy as np
 from .official_fixture import Camera, Fixture, fit_pose, register_side, rigid, wrist
 from .official_grounding import clauses, disappeared, seat_packets
 from ..planner import plan
+from .official_goal_images import reconcile
+from .official_grounding import fits
 from .official_goal_camera import choose_goal_camera
 from .official_masks import PartMasks
 from . import yolo_hints
@@ -65,11 +67,14 @@ class OfficialPerception:
         setup=json.loads((weights/"goal_camera.json").read_text())
         self.goal_camera=Camera.with_fovy(np.array(setup["T_base_optical"]),setup["fovy_deg"])
         self.hints=yolo_hints.load(weights.parent)
+        from .. import planner as planner_stage
+        planner_stage.load(weights.parent)
 
     def observe(self,obs,*,budget_seconds=8.):
         """Use JPEG bytes/base64 or native BGR arrays. No task id, seed or scorer fields are read."""
         start=perf_counter()
         self.side_cameras={}
+        self.retry_bolt_sources={}
         try:
             packet=self._observe(obs,start,start+budget_seconds)
             # Reject invalid numeric geometry before it can enter the arm's planners.
@@ -77,12 +82,12 @@ class OfficialPerception:
             return packet
         except (ValueError,TypeError,KeyError,IndexError,ArithmeticError,MemoryError,np.linalg.LinAlgError,cv2.error) as exc:
             self.side_cameras={}
-            return dict(parts=[],goals=[],seats={},unresolved=[f"observation unavailable ({type(exc).__name__})"],
+            return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,unresolved=[f"observation unavailable ({type(exc).__name__})"],
                         seconds=perf_counter()-start)
 
     def _observe(self,obs,start,deadline):
         def exhausted():
-            return dict(parts=[],goals=[],seats={},unresolved=["observation budget exhausted"],
+            return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,unresolved=["observation budget exhausted"],
                         budget_limited=True,seconds=perf_counter()-start)
         if perf_counter()>=deadline:return exhausted()
         if not np.all(np.isfinite(obs["proprio"]["ee_pos"])):raise ValueError("Invalid palm position")
@@ -92,7 +97,7 @@ class OfficialPerception:
         goal_camera,goal_pose,_=choose_goal_camera(live[0],goal[0],camera,self.goal_camera,self.fixture)
         fit=fit_pose(self.fixture,[live[0],goal[0]],[camera,goal_camera])
         if fit is None:
-            return dict(parts=[],goals=[],seats={},unresolved=["fixture unavailable"],seconds=perf_counter()-start)
+            return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,unresolved=["fixture unavailable"],seconds=perf_counter()-start)
         pose=fit["pose"]
         cameras=[camera]
         for i,n in enumerate(CAMERAS[1:],1):
@@ -145,8 +150,12 @@ class OfficialPerception:
                     parts=[p for p in parts if np.linalg.norm(p["pos"]-nut["pos"])>=.035 and
                            sum(i>=0 and i==j for i,j in zip(p["refs"],nut["refs"]))<2]+[nut]
                     found.append(nut)
-        if perf_counter()<deadline and "washer" in obs["instruction"].lower() and not any(p["kind"]=="washer" for p in parts):
-            ring=moved_washer(live,goal,cameras,pose,self.fixture.table,self.catalogue)
+        rings=sum(p["kind"]=="washer" for p in parts)
+        washer_clauses=sum(kind=="washer" for kind,_ in clauses(obs["instruction"]))
+        if perf_counter()<deadline and "washer" in obs["instruction"].lower() and rings<max(1,washer_clauses):
+            named={kind for kind,_ in clauses(obs["instruction"])}
+            protected=[p for p in parts if p["kind"] in named] if rings else ()
+            ring=moved_washer(live,goal,cameras,pose,self.fixture.table,self.catalogue,protected)
             if ring is not None:
                 parts=[p for p in parts if np.linalg.norm(p["pos"]-ring["pos"])>.018]+[ring]
         parts=[refine_flat_washer(p,self.catalogue.specs[p["catalogue"]],live[0],camera,self.fixture.table)
@@ -174,6 +183,10 @@ class OfficialPerception:
                 p["dimensions"]["hole"]=self.catalogue.specs[p["catalogue"]]["inner_diameter"]
         seats=seat_packets(self.fixture,pose)
         plans,missing=plan(obs["instruction"],parts,seats,masks,goal_masks,cameras,goal_cameras)
+        aligned=np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02
+        plans,audit=reconcile(plans,parts,seats,fits,live,goal,masks,goal_masks,cameras,goal_cameras,aligned)
+        from .official_reinspection import remember_bolts
+        self.retry_bolt_sources=remember_bolts(parts,plans,live,goal,cameras,aligned)
         packets=[]
         for i,p in enumerate(parts):
             pos,R=p["pos"],p["rot"]
@@ -207,8 +220,10 @@ class OfficialPerception:
             g["part_index"]=indices[g["part"]]
             g["on_index"]=indices.get(g["on"])
         return dict(T_base_fixture=rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]).tolist(),
-                    fixture_median_px=fit["median_px"],goal_camera_pose=goal_pose,parts=packets,seats=seats,goals=plans,
-                    unresolved=missing,budget_limited=perf_counter()>=deadline,seconds=perf_counter()-start)
+                    fixture_median_px=fit["median_px"],fixture_contour_px=fit["contour_px"],fixture_visible_fraction=fit["visible"],fixture_fit_poor=fit["poor"],
+                    goal_camera_pose=goal_pose,parts=packets,seats=seats,goals=plans,
+                    unresolved=missing,goal_view_audit=audit,uncertain_goals=bool(missing or not plans or any(a["decision"]=="uncertain" for a in audit)),
+                    budget_limited=perf_counter()>=deadline,seconds=perf_counter()-start)
 
 
 class ControllerWorld:

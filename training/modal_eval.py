@@ -69,6 +69,12 @@ def batch(jobs: list[tuple[str, str, int]], weights: str, policy: str = "ours", 
     return out
 
 
+@app.function(gpu=["L4", "A10G", "L40S", "T4", "A100"], cpu=2, memory=16384, timeout=60 * 60, max_containers=20)
+def batch_gpu(jobs: list[tuple[str, str, int]], weights: str, policy: str = "ours", env: str = "") -> list[dict]:
+    """The same batch on a GPU container, for policies that run a model on the GPU (the judged runs have one)."""
+    return batch.local(jobs, weights, policy, env)
+
+
 def _jobs(packs: str, seeds: list[int]):
     names = []
     for name in packs.split(","):
@@ -90,7 +96,7 @@ def _jobs(packs: str, seeds: list[int]):
 
 @app.local_entrypoint()
 def main(packs: str = "public", seeds: str = "100-101", weights: str = "run0", out: str = "", limit: int = 0,
-         per_container: int = 8, policy: str = "ours", env: str = ""):
+         per_container: int = 8, policy: str = "ours", env: str = "", gpu: bool = False):
     seed_list = []
     for chunk in seeds.split(","):
         a, _, b = chunk.partition("-")
@@ -103,7 +109,7 @@ def main(packs: str = "public", seeds: str = "100-101", weights: str = "run0", o
     by_pack = defaultdict(list)
     with open(out, "w") as fh:
         groups = [jobs[i::max(1, len(jobs) // per_container)] for i in range(max(1, len(jobs) // per_container))]
-        for group, rs in zip(groups, batch.starmap([(g, weights, policy, env) for g in groups], return_exceptions=True)):
+        for group, rs in zip(groups, (batch_gpu if gpu else batch).starmap([(g, weights, policy, env) for g in groups], return_exceptions=True)):
             if isinstance(rs, Exception):
                 rs = [{"pack": p, "task": t, "seed": s, "success": False, "score": 0.0, "error": repr(rs)} for p, t, s in group]
             for r in rs:

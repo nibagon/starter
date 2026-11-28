@@ -35,7 +35,8 @@ def changed_parts(vision,parts,live,goal,masks,cameras,transform,deadline):
     for alt in altered:
         lean=alt["kind"]=="bolt" and -.97<alt["rot"][2,0]<-.52
         edge=alt["kind"]=="nut" and abs(alt["rot"][2,2])<.30
-        if not (lean or edge) or alt["views"]<2:continue
+        flat_bolt=alt["catalogue"]=="bolt_m16x50" and abs(alt["rot"][2,0])<.32
+        if not (lean or edge or flat_bolt) or alt["views"]<2:continue
         near=[(np.linalg.norm(q["pos"]-alt["pos"]),i) for i,q in enumerate(parts) if q["kind"]==alt["kind"]]
         dist,index=min(near,default=(np.inf,-1))
         existing=parts[index] if dist<.055 else None
@@ -43,6 +44,9 @@ def changed_parts(vision,parts,live,goal,masks,cameras,transform,deadline):
             if existing["catalogue"]!=alt["catalogue"]:continue
             if lean and -.97<existing["rot"][2,0]<-.52:continue
             if edge and abs(existing["rot"][2,2])<.5:continue
+            if flat_bolt:
+                if existing["rot"][:,0]@alt["rot"][:,0]>.3:continue
+                if existing["views"]>=2 and existing["overlap"]>.68:continue
         elif not lean:continue
         def support(p):
             spec=vision.catalogue.specs[p["catalogue"]]
@@ -51,7 +55,15 @@ def changed_parts(vision,parts,live,goal,masks,cameras,transform,deadline):
             return np.array([pair_iou(cam.pixels(world),sections,items[i]) for cam,items,i in zip(views,lists,alt["refs"]) if i>=0])
         candidate=support(alt)
         original=support(existing) if existing is not None else np.zeros_like(candidate)
-        if sum(candidate>.55)<2 or np.mean(candidate-original)<.14:continue
+        minimum=.045 if flat_bolt else .14
+        if sum(candidate>.55)<2 or np.mean(candidate-original)<minimum:continue
+        if flat_bolt:
+            from .official_reinspection import directed_fit
+            from .official_nut_pose import edge_maps
+            pose=np.r_[transform[:2,3],np.arctan2(transform[1,0],transform[0,0])]
+            refined=directed_fit(alt,vision,pose,views,edge_maps(live),lists)
+            if refined is None or refined["rot"][:,0]@alt["rot"][:,0]<.85:continue
+            alt=refined
         if edge:
             # A nut supported on a flat has a horizontal face axis. Keep the
             # packet's convention that flat index one is the supporting flat.

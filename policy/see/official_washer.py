@@ -2,18 +2,19 @@
 import cv2
 import numpy as np
 
-def moved_washer(live,goal,cameras,fixture_pose,table,catalogue):
+def moved_washer(live,goal,cameras,fixture_pose,table,catalogue,occupied=()):
     # Rectify current/goal change onto the table. A washer has a changed annulus
     # surrounding an unchanged hole. Background beyond the outer rim is also unchanged.
     step=.002
     xs=.20+np.arange(490)*step
     ys=-.62+np.arange(620)*step
-    corner_idx=np.float32([[0,0],[len(xs)-1,0],[len(xs)-1,len(ys)-1],[0,len(ys)-1]])
-    xy=np.column_stack([xs[corner_idx[:,0].astype(int)],ys[corner_idx[:,1].astype(int)]])
     delta=[np.float32(np.clip((cv2.absdiff(a,b).max(2).astype(float)-5)/22,0,1)) for a,b in zip(live[1:],goal[1:])]
     x,y=np.meshgrid(xs-fixture_pose[0],ys-fixture_pose[1])
     c,s=np.cos(fixture_pose[2]),np.sin(fixture_pose[2])
     in_fixture=(abs(c*x+s*y)<.128)&(abs(-s*x+c*y)<.118)
+    excluded=in_fixture.copy()
+    for part in occupied:
+        excluded |= (xs[None,:]-part["pos"][0])**2+(ys[:,None]-part["pos"][1])**2 < .035**2
     best=None
     for name,spec in catalogue.specs.items():
         if spec["kind"]!="washer":continue
@@ -29,13 +30,28 @@ def moved_washer(live,goal,cameras,fixture_pose,table,catalogue):
         kernel=(ring/ring.sum()-.5*hole/hole.sum()-.5*surround/surround.sum()).astype("float32")
         scores=[]
         for cam,change in zip(cameras[1:],delta):
-            uv=cam.pixels(np.c_[xy,np.full(4,z)]).astype("float32")
-            transform=cv2.getPerspectiveTransform(uv,corner_idx)
-            raster=cv2.warpPerspective(change,transform,(len(xs),len(ys)))
-            scores.append(cv2.filter2D(raster,-1,kernel,borderType=cv2.BORDER_CONSTANT))
+            origin=np.array([xs[0],ys[0],z])-cam.base_from_optical[:3,3]
+            transform=cam.K@cam.base_from_optical[:3,:3].T@np.column_stack(([step,0,0],[0,step,0],origin))
+            raster=cv2.warpPerspective(change,transform,(len(xs),len(ys)),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP)
+            if occupied:
+                visible=cv2.warpPerspective(np.ones_like(change),transform,(len(xs),len(ys)),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP)
+                values=[]
+                coverage=[]
+                for region in (ring,hole,surround):
+                    weight=(region/region.sum()).astype("float32")
+                    fraction=cv2.filter2D(visible,-1,weight,borderType=cv2.BORDER_CONSTANT)
+                    coverage.append(fraction)
+                    values.append(cv2.filter2D(raster,-1,weight,borderType=cv2.BORDER_CONSTANT)/np.maximum(.15,fraction))
+                score=values[0]-.5*(values[1]+values[2])
+                partial=cv2.filter2D(raster,-1,kernel,borderType=cv2.BORDER_CONSTANT)
+                scores.append(np.where(np.minimum.reduce(coverage)>.15,score,partial))
+            else:
+                scores.append(cv2.filter2D(raster,-1,kernel,borderType=cv2.BORDER_CONSTANT))
         lo,hi=np.minimum(*scores),np.maximum(*scores)
         evidence=.60*hi+.40*lo
-        evidence[in_fixture]=-1
+        evidence[excluded]=-1
+        if occupied:
+            evidence[(lo<.12)&(hi<.68)]=-1
         iy,ix=np.unravel_index(evidence.argmax(),evidence.shape)
         strength=float(evidence[iy,ix])
         if strength<.30 or hi[iy,ix]<.43 or (best and best["score"]>=strength):continue

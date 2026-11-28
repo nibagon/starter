@@ -42,6 +42,12 @@ def clauses(sentence):
     chunks=re.split(r"[.;]|\b(?:and then|then|and|afterwards|finally)\b",text)
     result=[]
     for chunk in chunks:
+        if result and result[-1][0]:
+            kind=result[-1][0]
+            chunk=re.sub(r"\b(smallest|largest|smaller|larger|shortest|longest|middle|other|remaining) ones?\b",
+                         lambda m:m[1]+" "+kind+("s" if m[0].endswith("ones") else ""),chunk)
+            chunk=re.sub(r"\bthe other(?=\s+(?:in|into|on|to|over|upright|standing)\b|\s*$)","the other "+kind,chunk)
+            chunk=re.sub(r"\bthe rest\b(?!\s+of)","the remaining "+kind+"s",chunk)
         found=re.search(r"\b(bolt|nut|washer)s?\b",chunk)
         if found:
             result.append([found.group(1),chunk.strip()])
@@ -98,7 +104,7 @@ def goal_evidence(part,seat,goal_masks,goal_cameras):
 
 
 def described_size(phrase, noun):
-    match=re.search(r"\b(small\w*|short\w*|thin\w*|tiniest|little|medium|middle|mid[- ]sized|larg\w*|long\w*|big\w*|wide\w*)\s+(?:(?:hex|vertical|matching|standing)\s+)?(?:"+noun+r")\b",phrase)
+    match=re.search(r"\b(small\w*|short\w*|thin\w*|tiniest|little|medium|middle|mid[- ]sized|larg\w*|long\w*|big\w*|wide\w*)(?:[- ]sized)?\s+(?:(?:hex|vertical|matching|standing)\s+)?(?:"+noun+r")\b",phrase)
     if not match:
         return None
     adjective=match.group(1)
@@ -130,7 +136,8 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
     plan=[]
     used=set()
     missing=[]
-    requests=clauses(sentence)
+    scope=re.match(r"\s*of (?:the )?(smallest|largest|shortest|longest) and (?:the )?(smallest|largest|shortest|longest) (bolts|nuts|washers),\s*",sentence.lower())
+    requests=clauses(sentence[scope.end():] if scope else sentence)
     movement={}
     for p in parts:
         shifts=[disappeared(p,current_cameras[i],current_masks[i],goal_masks[i])
@@ -157,18 +164,48 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
         washer_on=(kind=="washer" and "bolt" in phrase and re.search(r"on|over|around|onto|shank",phrase) and family is None)
         pronoun=kind=="bolt" and re.search(r"\bthrough it\b",phrase)
         previous=expanded[index-1] if index else (None,None)
-        antecedent=next((g for g in reversed(plan) if g["clause"]==previous[1]
-                         and g["part"] in washer_ids and seats.get(g["seat"],{}).get("kind")=="hole_vertical"),None) if pronoun and previous[0]=="washer" else None
+        antecedent=None
+        if pronoun and previous[0]=="washer" and plan:
+            prior=plan[-1]
+            if (prior["clause"]==previous[1] and prior["part"] in washer_ids
+                    and seats.get(prior["seat"],{}).get("kind")=="hole_vertical"):
+                antecedent=prior
         through_washer=kind=="bolt" and "through" in phrase and ("washer" in phrase or antecedent is not None)
         if through_washer and family is None:
             family="hole_vertical"
         candidates=[p for p in parts if (kind is None or p["kind"]==kind) and p["id"] not in used]
-        if not candidates:
-            missing.append(phrase)
-            continue
         def size(p):
             s=p["dimensions"]
             return s.get("length",s.get("across_flats",s.get("outer_diameter",0)))
+        peers=[p for p in parts if p["kind"]==kind]
+        sizes=sorted({size(p) for p in peers})
+        if scope and kind==scope[3][:-1] and sizes:
+            allowed={sizes[0] if a in ("smallest","shortest") else sizes[-1] for a in scope.group(1,2)}
+            candidates=[p for p in candidates if size(p) in allowed]
+        if kind and sizes:
+            ordinal=re.search(r"\bsecond[ -](smallest|shortest|largest|longest) "+kind+r"\b",phrase)
+            if ordinal and len(sizes)>=2:
+                target=sizes[1] if ordinal[1] in ("smallest","shortest") else sizes[-2]
+                candidates=[p for p in candidates if size(p)==target]
+            if re.search(r"\bneither (?:the )?(?:largest|smallest|longest|shortest) nor (?:the )?(?:largest|smallest|longest|shortest)\b",phrase):
+                candidates=[p for p in candidates if size(p) not in (sizes[0],sizes[-1])]
+            excluded=re.search(r"\bneither m(\d+) nor m(\d+)\b",phrase)
+            if excluded:
+                candidates=[p for p in candidates if not any(re.search(r"_m"+n+r"(?:x|$)",p["catalogue"]) for n in excluded.groups())]
+            neg=re.search(r"\b(?:is not|isn't|other than) (?:the )?(smallest|largest|shortest|longest|middle|m\d+)\b",phrase)
+            if neg:
+                word=neg[1]
+                if word.startswith("m") and word[1:].isdigit():
+                    candidates=[p for p in candidates if not re.search(r"_m"+word[1:]+r"(?:x|$)",p["catalogue"])]
+                else:
+                    omit=sizes[len(sizes)//2] if word=="middle" else sizes[0] if word in ("smallest","shortest") else sizes[-1]
+                    candidates=[p for p in candidates if size(p)!=omit]
+        if not candidates and re.search(r"\b(?:rest|remaining)\b",phrase):
+            continue
+        if not candidates:
+            missing.append(phrase)
+            continue
+        language_scores={}
         def rank(p):
             peer_sizes=[size(q) for q in candidates]
             metric=0.
@@ -180,16 +217,31 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
             source_size=described_size(phrase,noun)
             if source_size and size(p)==ordered_size(peer_sizes,source_size):metric+=2.
             location=re.search(noun+r"\s+(?:that is\s+)?(near\w*|clos\w*|far\w*|furth\w*)\s+(?:(?:from|to)\s+)?(?:the\s+)?(tray|robot)",phrase)
+            if location is None:
+                location=re.search(r"\b(near\w*|clos\w*|far\w*|furth\w*)\s+"+noun+r"\s+(?:(?:from|to)\s+)?(?:the\s+)?(tray|robot)",phrase)
             if location:
                 origin=seats["tray"]["centre_base"][:2] if location[2]=="tray" else [0,0]
                 d=[np.linalg.norm(q["pos"][:2]-origin) for q in candidates]
                 extreme=max(d) if location[1].startswith(("far","furth")) else min(d)
                 metric+=2. if abs(np.linalg.norm(p["pos"][:2]-origin)-extreme)<.002 else 0.
+            side=re.search(r"\b(leftmost|rightmost|frontmost|backmost|rearmost|left|right|front|back)\s+"+noun+r"\b",phrase)
+            if side is None:
+                side=re.search(noun+r"\s+(?:on|at|in|to) (?:the )?(left|right|front|back)\b",phrase)
+            if side:
+                # Robot faces +x. Left is +y and front is farther along +x.
+                word=side[1]
+                axis=int(word.startswith(("left","right")))
+                extreme=(max if word.startswith(("left","front")) else min)(q["pos"][axis] for q in candidates)
+                metric+=1.25 if abs(p["pos"][axis]-extreme)<.002 else 0.
             # A missing or spurious peer makes relative-size ranks ambiguous.
             # A clear disappearance at the source can resolve that ambiguity.
+            language_scores[p["id"]]=metric
             return metric+2.5*movement[p["id"]]+.65*p["score"]+.15*min(2,p["views"]-1)
         part=max(candidates,key=rank)
         kind=part["kind"]
+        if re.match(r"(?:do not|don't|leave|ignore|avoid)\b",phrase) and (family is None or re.match(r"(?:do not|don't|ignore|avoid)\b",phrase)):
+            used.add(part["id"])
+            continue
         if family is None and not washer_on:
             inferred=infer(part) if movement[part["id"]]>.4 else None
             if inferred is None:
@@ -199,6 +251,10 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
                 used.add(part["id"])
             continue
         item=dict(part=part["id"],seat=None,on=None,pose=None,clause=phrase)
+        best_language=max(language_scores.values())
+        named=[p for p in candidates if language_scores[p["id"]]==best_language]
+        if len(named)==1 and best_language>language_scores[part["id"]]:
+            item["text_actor"]=named[0]["id"]
         if washer_on:
             supports=[p for p in parts if p["kind"]=="bolt" and p["rot"][2,0]<-.7]
             adjective=described_size(phrase,"bolt")
@@ -215,8 +271,11 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
                 adjective=described_size(phrase,"holes?|bores?|pockets?|recess(?:es)?")
                 dimension="diameter" if family=="hole_vertical" else "across_flats"
                 named=re.search(r"\bm(\d+)\s+(?:hex\s+)?(?:bore|hole|pocket|recess)\b",phrase)
+                measured=re.search(r"\b(\d+(?:\.\d+)?)\s*(?:mm|millimet(?:er|re)s?)\s+(?:hex(?:agonal)?\s+|vertical\s+)?(?:bore|hole|pocket|recess)\b",phrase)
                 if named:
                     search=[s for s in search if s.get("intended_size")=="m"+named.group(1)]
+                elif measured:
+                    search=[s for s in search if abs(1000*s[dimension]-float(measured[1]))<.5]
                 elif adjective and search:
                     wanted=ordered_size([s[dimension] for s in search],adjective)
                     search=[s for s in search if s[dimension]==wanted]
@@ -260,6 +319,7 @@ def ground(sentence,parts,seats,current_masks,goal_masks,current_cameras,goal_ca
         if p["id"] in used or p["kind"] in named_kinds or p["views"]<2 or movement[p["id"]]<.82:continue
         inferred=infer(p)
         if inferred is not None:
+            inferred["unmentioned_actor"]=bool(named_kinds)
             plan.append(inferred)
             used.add(p["id"])
     if not plan and not missing:missing.append(sentence)
