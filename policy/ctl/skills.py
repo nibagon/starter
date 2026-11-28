@@ -167,6 +167,8 @@ def plan_grasp(part, seat, pose="", fixture=None):
     if abs(axis[2]) > 0.8:                             # a nut or washer lying flat: from above, across it
         width = part["outer_diameter"] if shape == "washer" else part["across_flats"]
         opening = _horizontal(T[:3, 0]) if shape == "nut" else np.array([0.0, 1.0, 0.0])   # a nut's flats face its own +-x
+        if shape == "washer" and part.get("opening") is not None:   # a washer can be taken across any diameter
+            opening = _horizontal(np.asarray(part["opening"], float))
         bottom = c[2] - 0.5 * part["thickness"]
         low = 0.0008 if shape == "washer" else PAD_CLEAR             # a washer is 2.5-5 mm thick: the pads go right down to the table
         ends = TABLE + low
@@ -194,6 +196,40 @@ def plan_grasp(part, seat, pose="", fixture=None):
             grasps.append(g)
         return min(grasps, key=lambda g: abs(float(g.approach[1])) - float(g.approach[0]) * 0.2)   # the one reaching away from the robot
     raise NotImplementedError(f"{shape} on edge")
+
+
+def choose_grasp(part, seat, pose, fixture, others, q_ref):
+    """(grasp, part as described for it). A flat washer can be taken across any diameter and a flat nut across any of
+    its three pairs of flats: when the usual way would bring the open fingers down on the fixture or on a neighbour,
+    the way with the most room is taken."""
+    g0 = plan_grasp(part, seat, pose, fixture)
+    if part["shape"] not in ("nut", "washer") or abs(part["T"][2, 2]) < 0.8:
+        return g0, part
+
+    def room_for(g):
+        T = g.T_pick.copy()
+        T[2, 3] += 0.012                                      # just above the table, which is not what is being asked about
+        q = solve(T, q_ref, g.flip_ok)
+        return None if q is None else clear.clearance(q, fixture, command=g.open, others=others or None)[0]
+
+    room = room_for(g0)
+    if room is not None and room > 0.010:
+        return g0, part
+    best = (room if room is not None else -1.0, g0, part)
+    washer = part["shape"] == "washer"
+    for k in range(1, 6 if washer else 3):
+        angle = k * (math.pi / 6 if washer else math.pi / 3)
+        if washer:
+            described = {**part, "opening": _rot_z(angle) @ np.array([0.0, 1.0, 0.0])}
+        else:
+            T = part["T"].copy()
+            T[:3, :3] = T[:3, :3] @ _rot_z(angle)
+            described = {**part, "T": T}
+        g = plan_grasp(described, seat, pose, fixture)
+        room = room_for(g)
+        if room is not None and room > best[0] + 0.002:
+            best = (room, g, described)
+    return best[1], best[2]
 
 
 def solve(T_goal, q_ref, flip_ok=True):
@@ -648,16 +684,9 @@ def run_jobs(arm, world, jobs, log=print):
         name, label = job["part"], job["seat"] or f"on {job.get('on')}"
         try:
             part, seat, fixture = world.part(name), _seat_for(world, job), world.fixture()
-            g = plan_grasp(part, seat, job.get("pose") or "", fixture)
         except (NotImplementedError, KeyError) as exc:
             log(f"{name} -> {label}: skipped, not supported yet ({exc}) at step {world.step()}")
             continue
-        grip = g.open
-        relook = None
-        if hasattr(world, "refine") and world.wants_second_look(part, seat):
-            def relook(obs, name=name, part=part, seat=seat, job=job):
-                better = world.refine(name, part, seat, obs)
-                return None if better is None else plan_grasp(better, seat, job.get("pose") or "", world.fixture())
         others = []                                           # everything else on the table is in the way
         for other in (world.parts() if hasattr(world, "parts") else []):
             if other == name or other in placed:
@@ -667,6 +696,17 @@ def run_jobs(arm, world, jobs, log=print):
             except (KeyError, TypeError):
                 pass
         others += [s_ for n_, spheres_ in placed.items() if n_ != name and n_ != job.get("on") for s_ in spheres_]
+        try:
+            g, part = choose_grasp(part, seat, job.get("pose") or "", fixture, others, arm.target)
+        except (NotImplementedError, KeyError) as exc:
+            log(f"{name} -> {label}: skipped, not supported yet ({exc}) at step {world.step()}")
+            continue
+        grip = g.open
+        relook = None
+        if hasattr(world, "refine") and world.wants_second_look(part, seat):
+            def relook(obs, name=name, part=part, seat=seat, job=job):
+                better = world.refine(name, part, seat, obs)
+                return None if better is None else plan_grasp(better, seat, job.get("pose") or "", world.fixture())
         look = None
         if relook is not None and part["shape"] == "nut" and abs(part["T"][2, 2]) < 0.5:
             look = camera_over(part["T"][:3, 3])              # a nut on edge is looked at from straight above first
