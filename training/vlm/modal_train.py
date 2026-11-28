@@ -172,8 +172,8 @@ def evaluate(run: str = "v1", name: str = "ft1", limit: int = 300, batch: int = 
         for r, txt in zip(b, texts):
             W, H = r["width"], r["height"]
             pred, gt = parse(txt, W, H), parse(r["target"], W, H)
-            if len(samples) < 6:
-                samples.append({"image": r["image"], "pred": txt, "gt": r["target"]})
+            if len(samples) < 24:
+                samples.append({"image": r["path"], "pred": txt, "gt": r["target"]})
             used = set()
             for g in gt:
                 kind = g["label"].split("_")[0]
