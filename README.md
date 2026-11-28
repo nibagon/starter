@@ -1,4 +1,4 @@
-# Reality Check policy starter
+# policy starter
 
 Copy this folder into a new public GitHub repository; it becomes your policy
 project. Rules and limits are in [`contestants/RULES.md`](../contestants/RULES.md),
