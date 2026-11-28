@@ -18,6 +18,8 @@ HOME = Path.home()
 ENGINE = Path(os.environ.get("RC_ENGINE_DIR", HOME / "repos/full-contents/engine"))
 PACKS = Path(os.environ.get("RC_PACKS_DIR", HOME / "eval-scenes-v2/packs"))
 WEIGHT_SETS = Path(os.environ.get("RC_WEIGHT_SETS", HOME / "rcw-sets"))
+TRYOUT = Path(os.environ.get("RC_TRYOUT_DIR", HOME / "tryout-wt"))                 # a checkout of the tryout branch
+TRYOUT_WEIGHTS = Path(os.environ.get("RC_TRYOUT_WEIGHTS", HOME / "tryout-weights"))  # Shawn404/realitycheck-policy
 REPO = Path(__file__).resolve().parents[1]
 JUDGED = "ghcr.io/lucasucal/rc-policy@sha256:2f1c2229eb45fd94bba7bdaf0bee623246d96f2664f24396ff41adc872842f99"
 
@@ -32,17 +34,25 @@ image = (
     .add_local_file(REPO / "training/eval_episode.py", "/repo/eval_episode.py")
     .add_local_dir(PACKS, "/packs")
     .add_local_dir(WEIGHT_SETS, "/weight_sets")
+    .add_local_dir(TRYOUT / "policy", "/tryout/policy", ignore=["**/__pycache__"])
+    .add_local_dir(TRYOUT / "rc_sdk", "/tryout/rc_sdk", ignore=["**/__pycache__"])
+    .add_local_dir(TRYOUT_WEIGHTS, "/tryout_weights", ignore=[".cache/**"])
 )
 app = modal.App("rc-eval", image=image)
 
 
 @app.function(cpu=2, memory=8192, timeout=60 * 60, max_containers=100)
-def batch(jobs: list[tuple[str, str, int]], weights: str) -> list[dict]:
+def batch(jobs: list[tuple[str, str, int]], weights: str, policy: str = "ours") -> list[dict]:
     """Several episodes in one container: the policy loads once. Rendering is lazy and an episode ends once the
     policy has held still for 32 steps (see eval_episode.py), so most episodes take seconds, not minutes."""
-    os.environ["RC_WEIGHTS_DIR"] = f"/weight_sets/{weights}"
     import sys
-    sys.path.insert(0, "/repo")
+    if policy == "tryout":                     # the tryout branch's policy and its own weights, same evaluator
+        os.environ["RC_WEIGHTS_DIR"] = "/tryout_weights"
+        sys.path.insert(0, "/repo")
+        sys.path.insert(0, "/tryout")
+    else:
+        os.environ["RC_WEIGHTS_DIR"] = f"/weight_sets/{weights}"
+        sys.path.insert(0, "/repo")
     import eval_episode
 
     out = []
@@ -51,7 +61,7 @@ def batch(jobs: list[tuple[str, str, int]], weights: str) -> list[dict]:
         profile = "eval" if os.path.exists(f"/packs/{pack}/profiles/eval.json") else ""
         r = eval_episode.run(f"/packs/{pack}" if pack != "public" else "", task, seed, profile=profile)
         r["wall_s"] = round(time.time() - t0, 1)
-        r["weights"] = weights
+        r["weights"] = weights if policy == "ours" else "tryout"
         out.append(r)
     return out
 
@@ -77,7 +87,7 @@ def _jobs(packs: str, seeds: list[int]):
 
 @app.local_entrypoint()
 def main(packs: str = "public", seeds: str = "100-101", weights: str = "run0", out: str = "", limit: int = 0,
-         per_container: int = 8):
+         per_container: int = 8, policy: str = "ours"):
     seed_list = []
     for chunk in seeds.split(","):
         a, _, b = chunk.partition("-")
@@ -85,12 +95,12 @@ def main(packs: str = "public", seeds: str = "100-101", weights: str = "run0", o
     jobs = _jobs(packs, seed_list)
     if limit:
         jobs = jobs[:limit]
-    out = out or f"eval_{weights}_{int(time.time())}.jsonl"
+    out = out or f"eval_{weights if policy == 'ours' else 'tryout'}_{int(time.time())}.jsonl"
     print(f"{len(jobs)} episodes -> {out}")
     by_pack = defaultdict(list)
     with open(out, "w") as fh:
         groups = [jobs[i::max(1, len(jobs) // per_container)] for i in range(max(1, len(jobs) // per_container))]
-        for group, rs in zip(groups, batch.starmap([(g, weights) for g in groups], return_exceptions=True)):
+        for group, rs in zip(groups, batch.starmap([(g, weights, policy) for g in groups], return_exceptions=True)):
             if isinstance(rs, Exception):
                 rs = [{"pack": p, "task": t, "seed": s, "success": False, "score": 0.0, "error": repr(rs)} for p, t, s in group]
             for r in rs:
