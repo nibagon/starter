@@ -522,11 +522,83 @@ def _lay_pose(T_palm_pick, T_palm_part, part, head_xy):
     return T_palm, t, lying
 
 
+def knock_over(arm, world, name, part, fixture, others, log):
+    """Push a heavy standing bolt over with the closed fingers. Returns None when done (the world is told where it
+    should lie, to within a few centimetres: look again where that is possible), else why not."""
+    L, H, d = part["length"], part["head_height"], part["diameter"]
+    stood = part["T"][:3, 3] + part["T"][:3, 0] * (L / 2)      # the head's centre, on the table
+    top = TABLE + L + H
+    shut = kin.command_for_gap(0.0)
+    reach = kin.tip_reach(shut)
+    best = None
+    for k in range(8):
+        t = np.array([math.cos(k * math.pi / 4), math.sin(k * math.pi / 4), 0.0])    # it falls toward -t, head left toward +t
+        R = kin.look(-UP, np.cross(UP, t))                    # hand straight down, pads' faces across the push
+        tips = np.array([stood[0], stood[1], top - 0.025]) + t * (d / 2 + 0.030)
+        T_in = kin.pose(R, tips + UP * reach)
+        T_out = T_in.copy()
+        T_out[:3, 3] -= t * (d / 2 + 0.030 + 0.075)
+        T_up = T_in.copy()
+        T_up[2, 3] += 0.06
+        q_up = q_in = q_out = None
+        for seed in _seeds(arm.target) + _seeds(kin.HOME_Q):
+            q_up, ok = kin.ik(T_up, seed)
+            if not ok:
+                continue
+            q_in, ok1 = kin.ik(T_in, q_up)
+            q_out, ok2 = kin.ik(T_out, q_in if ok1 else q_up)
+            if ok1 and ok2:
+                break
+            q_up = None
+        if q_up is None:
+            continue
+        room = min(clear.clearance(q_in, fixture, command=shut)[0], clear.clearance(q_out, fixture, command=shut)[0],
+                   kin.safety_margin(q_in)[0] - 0.05, kin.safety_margin(q_out)[0] - 0.05)
+        fall = [np.array([stood[0], stood[1], 0.0]) - t * u for u in (0.03, 0.07, 0.11, 0.15)]
+        room = min(room, _spot_room(fall, fixture, others) - 0.05)
+        if best is None or room > best[0]:
+            best = (room, t, q_up, q_in, q_out)
+    if best is None or best[0] < 0.0:
+        return "failed: no room to knock the bolt over"
+    room, t, q_up, q_in, q_out = best
+    ok = yield from travel(arm, route(arm.target, q_up, fixture, command=shut, others=others), shut, tol=0.05, last_tol=0.01)
+    if ok:
+        ok = yield from move(arm, q_in, shut, tol=0.006, max_steps=40)
+    if not ok:
+        return "failed: could not get beside the bolt"
+    yield from move(arm, q_out, shut, tol=0.02, speed=0.5, max_steps=40)
+    up = raised(arm.target, 0.10)
+    if up is not None:
+        yield from move(arm, up, 1.0, tol=0.03, max_steps=40)
+    for _ in range(14):                                       # it falls and comes to rest
+        yield arm.hold(), 1.0
+    lying = np.eye(4)
+    pitch = math.asin(min(1.0, 0.5 * (part["across_flats"] - d) / max(L, 1e-6)))
+    side = np.cross(UP, t)
+    lying[:3, 0] = t * math.cos(pitch) + UP * math.sin(pitch)
+    lying[:3, 1] = side
+    lying[:3, 2] = np.cross(lying[:3, 0], side)
+    lying[:3, 3] = [stood[0] - t[0] * (L + H) / 2, stood[1] - t[1] * (L + H) / 2, TABLE + 0.5 * part["across_flats"] - 0.001]
+    note = ""
+    if hasattr(world, "set_pose"):
+        world.set_pose(name, lying)
+    else:
+        now = world.part(name)["T"]
+        dd = now[:3, 3] - lying[:3, 3]
+        yaw = math.degrees(math.atan2(float(now[:3, 0] @ side), float(now[:3, 0] @ t)))
+        note = (f"; it lies along {dd @ t * 1000:+.0f}, across {dd @ side * 1000:+.0f} mm, yaw {yaw:+.0f}, "
+                f"pitch {math.degrees(math.asin(max(-1.0, min(1.0, float(now[2, 0]))))):+.0f} deg from where expected")
+    log(f"{name}: knocked over, head toward {np.round(t[:2], 2)} (room {room * 1000:.0f} mm) at step {world.step()}{note}")
+    return None
+
+
 def lay_down(arm, world, name, part, fixture, others, log):
     """Take a bolt that stands on its head over its tip and lay it on the table where it stood, head toward the
     freest side. Returns None when done (the world then knows where it lies), else why not."""
     tray = {"kind": "tray"}
     L, H = part["length"], part["head_height"]
+    if L >= 0.09:                                             # the M30x100 is too heavy to lay down in the hand
+        return (yield from knock_over(arm, world, name, part, fixture, others, log))
     stood = part["T"][:3, 3] + part["T"][:3, 0] * (L / 2)      # the head's centre
     best = None
     for k in range(8):
@@ -580,6 +652,9 @@ def lay_down(arm, world, name, part, fixture, others, log):
     if okay:
         down = straight(arm.target, kin.palm(q_lay)) or [q_lay]
         okay = yield from travel(arm, down, g.closed, tol=0.012, last_tol=0.004, settle=0.1, chase=True)
+    if not okay:
+        off = float(np.abs(arm.q_cmd - q_lay).max())
+        log(f"{name}: the laying pose was not reached (off by {off:.2f} rad; limits {kin.safety_margin(arm.target)[1]} {kin.safety_margin(arm.target)[0] * 100:.0f} cm) at step {world.step()}")
     for _ in range(5):                                        # let go (also when it did not quite get there)
         yield arm.hold(), g.open
     back = kin.palm(arm.target).copy()
@@ -724,6 +799,26 @@ def restage(arm, world, name, part, fixture, others, log):
         world.set_pose(name, T)
     log(f"{name}: moved to {np.round(T[:2, 3], 3)}, tip toward the robot, to be taken by its tip, at step {world.step()}")
     return None
+
+
+def _look_at_laid(arm, world, name, part, fixture, others, log):
+    """After a bolt has been laid down: the M16 lies within 5 mm of where expected and is taken as it is; a longer
+    bolt rolls further, so where the world can look again it does, and the bolt's direction (which a look can get
+    backwards) is kept from the expectation."""
+    if part["length"] < 0.06 or not hasattr(world, "set_pose"):
+        return
+    expected = np.array(world.part(name)["T"], float)
+    seen = yield from look_from_home(arm, world, fixture, log, others)
+    if not seen or name not in seen:
+        return
+    fresh = np.array(world.part(name)["T"], float)
+    if float(np.linalg.norm(fresh[:2, 3] - expected[:2, 3])) > 0.04:      # not the same thing: keep the expectation
+        world.set_pose(name, expected)
+        return
+    if float(fresh[:3, 0] @ expected[:3, 0]) < 0.0:                      # head and tip the wrong way round
+        fresh[:3, :3] = _rot_z(math.pi) @ fresh[:3, :3]
+        world.set_pose(name, fresh)
+    log(f"{name}: seen again {np.linalg.norm(fresh[:2, 3] - expected[:2, 3]) * 1000:.0f} mm from where expected, at step {world.step()}")
 
 
 def look_from_home(arm, world, fixture, log, others=None):
@@ -899,6 +994,15 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
         if obs["gripper"] > g.held + (0.06 if tray else 0.16):
             break
     g.q_retreat = q_over
+    if tray:
+        # straight up, until the pads are 3 cm above the top of what was just put down (a standing bolt is tall)
+        tall = (part["length"] + part["head_height"]) if (part["shape"] == "bolt" and seat.get("pose") == "standing") else             (part["across_flats"] / 0.866 if part["shape"] in ("bolt", "nut") else max(part.get("thickness") or 0.0, 0.03))   # a nut may stand on edge
+        low = pads_lowest(kin.palm(arm.target), g.held)
+        lift = float(np.clip(seat["floor_z"] + tall + 0.03 - low, 0.04, 0.16))
+        up = raised(arm.target, lift)
+        if up is not None:
+            yield from move(arm, up, g.open, tol=0.006, max_steps=40)
+            g.q_retreat = up
     if SQUEEZE_HEAD and seat["kind"] == "hole_vertical" and part["shape"] == "bolt" and abs(kin.palm(q_rel)[2, 2]) < 0.3:
         # The bolt has dropped in and may sit off centre (in a wide hole one corner of its head can ride on the
         # block's top instead of in the chamfer). The hand lies beside it with the pads either side of the head:
@@ -1044,20 +1148,23 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     try:
         g, part = choose_grasp(part, seat, job.get("pose") or "", fixture, others, arm.target)
     except (NotImplementedError, KeyError) as exc:
-        if "too short" in str(exc) and not job.get("laid"):
+        if ("too short" in str(exc) or "out of reach from every side" in str(exc)) and not job.get("laid"):
             job["laid"] = True
             why = yield from lay_down(arm, world, name, part, fixture, others, log)
-            if why is None:                                   # where it lies is known well enough to take it: no second look
+            if why is None:
+                yield from _look_at_laid(arm, world, name, part, fixture, others, log)
                 return "lay it down first"
             log(f"{name} -> {label}: {why} at step {world.step()}")
             return "failed"
         log(f"{name} -> {label}: skipped, not supported yet ({exc}) at step {world.step()}")
         return "skipped"
     if g.kind == "bolt standing, from the side" and not job.get("laid"):
-        if os.environ.get("RC_LAY_ALL") == "1" or _release_room(g, part, seat, fixture, arm.target) < 0.003:
+        if (os.environ.get("RC_LAY_ALL") == "1" or _within_reach(g, fixture) is None
+                or _release_room(g, part, seat, fixture, arm.target) < 0.003):
             job["laid"] = True
             why = yield from lay_down(arm, world, name, part, fixture, others, log)
             if why is None:
+                yield from _look_at_laid(arm, world, name, part, fixture, others, log)
                 return "lay it down first"
             log(f"{name}: {why}; taking it from the side after all, at step {world.step()}")
     if g.kind == "bolt lying, by the tip" and not job.get("staged"):
@@ -1124,7 +1231,7 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
             yield arm.hold(), g.open
         return status
     if not last and seat["kind"] != "tray":      # back out the way we came before going for the next part
-        yield from move(arm, g.q_retreat, g.open, tol=0.03)
+        yield from move(arm, g.q_retreat, g.open, tol=0.012)
     return status
 
 
