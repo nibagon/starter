@@ -48,13 +48,30 @@ class YoloHints:
         return out
 
 
+class BothHints:
+    def __init__(self, a, b):
+        self.a, self.b, self.mode = a, b, a.mode
+
+    def detect(self, images):
+        return [x + y for x, y in zip(self.a.detect(images), self.b.detect(images))]
+
+
 def load(weights_root: Path):
+    """RC_DETECTOR: "yolo" (default), "vlm" (SmolVLM2 finder in vlm_finder/) or "both"."""
     mode = os.environ.get("RC_YOLO_HINTS", "size")
+    detector = os.environ.get("RC_DETECTOR", "yolo")
     path = Path(weights_root) / "yolo_pose"
-    if mode == "off" or not (path / "best.pt").is_file():
+    vlm_path = Path(weights_root) / "vlm_finder"
+    if mode == "off":
         return None
-    hints = YoloHints(path, mode)
-    print(f"[rc] loaded: YOLO hints from {path} (mode {mode})", flush=True)
+    yolo = YoloHints(path, mode) if detector in ("yolo", "both") and (path / "best.pt").is_file() else None
+    vlm = None
+    if detector in ("vlm", "both") and (vlm_path / "config.json").is_file():
+        from .vlm_hints import VlmHints
+        vlm = VlmHints(vlm_path, mode, CLASSES)
+    hints = BothHints(yolo, vlm) if yolo and vlm else (yolo or vlm)
+    if hints is not None:
+        print(f"[rc] loaded: {detector} hints (mode {mode})", flush=True)
     return hints
 
 
