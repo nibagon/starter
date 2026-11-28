@@ -323,7 +323,7 @@ def route(q_from, q_to, fixture, command=None, held=None, margin=0.012, others=N
             if b is None:
                 continue
             free = min(path_clear(a, b, fixture, command=command, held=held, others=others),
-                       path_clear(q_from, a, fixture, 3, command, held) + 0.006,
+                       path_clear(q_from, a, fixture, 3, command, held, others) + 0.006,
                        (path_clear(b, q_to, fixture, 3, command, held, others) + 0.004) if h_to else 1.0)
             way = [a, q_to] if h_to == 0.0 else [a, b, q_to]
             if free > margin:
@@ -416,6 +416,8 @@ def travel(arm, waypoints, grip, tol=0.05, last_tol=None, settle=0.0, chase=Fals
                 if pressed >= 2:
                     yield from ease_off(arm, grip, obs["joint_pos"])
                     return False
+            else:
+                return False                                  # the target never got there (steps refused): do not skip the waypoint
             continue
         if last:
             ok = yield from move(arm, q, grip, tol=last_tol or tol, settle=settle)
