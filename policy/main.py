@@ -62,11 +62,18 @@ STAND_ALWAYS = os.environ.get("RC_STAND_ALWAYS", "0") == "1"     # every bolt fo
 # of this task has scored nothing in every run; a bolt standing in the tray also counts where it was only asked
 # into the tray, so the precaution costs a few steps at most.
 STAND_TASKS = {t for t in os.environ.get("RC_STAND_TASKS", "").split(",") if t}      # (none: not judged yet)
+# Tasks in which a job that has FAILED its first way is tried a second way (policy/ctl/skills.py CAREFUL), and in
+# which a repetition that gave no job at all stands the only bolt seen in the tray. Nothing changes in a repetition
+# that goes well the first way.
+CAREFUL_TASKS = {t for t in os.environ.get("RC_CAREFUL_TASKS", "2").split(",") if t}
 # The tasks read by the second perception (policy/alt: pixel classifier, a detector's size votes and fits to the
 # parts' meshes). Judged with the same controller it seated the bolt and the nut of these tasks more exactly; the
 # first perception (policy/see) reads every other task, and every task when the second is not there or fails.
 # Those tasks are also played by the controller the second perception was judged with (policy/alt/ctl).
 ALT_TASKS = {t for t in os.environ.get("RC_ALT_TASKS", "bolt_and_nut_to_fixture,1").split(",") if t}
+# The tasks read by the first perception with bolt and nut poses refined against the parts' meshes (policy/mesh),
+# played by the first controller.
+MESH_TASKS = {t for t in os.environ.get("RC_MESH_TASKS", "").split(",") if t} - ALT_TASKS
 
 
 class World:
@@ -263,11 +270,23 @@ class RCPolicy(Policy):
         self.stacks = {"see": (self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look,
                                kin, motion, skills)}
         self.reads = "see"
+        if MESH_TASKS and (HERE / "mesh").is_dir():
+            asked = os.environ.get("RC_YOLO_HINTS")
+            os.environ["RC_YOLO_HINTS"] = "off"               # as for the first perception
+            try:
+                self.stacks["mesh"] = self._load_mesh(kin, motion, skills)
+                print(f"[rc] loaded: the perception with mesh refinement, for tasks {sorted(MESH_TASKS)}", flush=True)
+            except Exception as exc:  # an extra as well
+                print(f"[rc] perception with mesh refinement unavailable: {type(exc).__name__}: {exc}", flush=True)
+            finally:
+                os.environ.pop("RC_YOLO_HINTS", None)
+                if asked is not None:
+                    os.environ["RC_YOLO_HINTS"] = asked
         if ALT_TASKS and (HERE / "alt").is_dir():
             # the detector's library switches OpenCV's threads off for the whole process when it is imported, and the
             # first perception has time limits inside: each reads with the thread count it has after its own loading
             import cv2
-            self.cv_threads = {"see": cv2.getNumThreads()}
+            self.cv_threads = {"see": cv2.getNumThreads(), "mesh": cv2.getNumThreads()}
             try:
                 self.stacks["alt"] = self._load_alt()
                 self.cv_threads["alt"] = cv2.getNumThreads()
@@ -275,6 +294,15 @@ class RCPolicy(Policy):
             except Exception as exc:  # it is an extra: without it the first perception reads every task
                 print(f"[rc] second perception unavailable: {type(exc).__name__}: {exc}", flush=True)
             cv2.setNumThreads(self.cv_threads["see"])
+
+    def _load_mesh(self, kin, motion, skills):
+        from .mesh.see.official_edge_nut import observe_edge_nut
+        from .mesh.see.official_nut_yaw import observe_flat_nut
+        from .mesh.see.official_perception import ControllerWorld, OfficialPerception
+        from .mesh.see.official_seat import observe_seat
+
+        vision = OfficialPerception(HERE / "mesh" / "assets", weights_dir() / "part_masks_v1")
+        return vision, ControllerWorld, observe_flat_nut, observe_seat, observe_edge_nut, kin, motion, skills
 
     def _load_alt(self):
         from .alt.ctl import kin, motion, skills
@@ -295,27 +323,30 @@ class RCPolicy(Policy):
         self.reads = name
         (self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look,
          self.kin, self.motion, self.skills) = self.stacks[name]
+        if hasattr(self.skills, "CAREFUL"):                   # (the controller of the second perception has no such switch)
+            self.skills.CAREFUL = getattr(self, "task", "") in CAREFUL_TASKS
 
     # ------------------------------------------------------------------ one repetition
     def _start(self, obs: dict[str, Any]) -> None:
         t0 = time.perf_counter()
         self.skill, self.status, self.last_grip = None, "", 1.0
         self.task = str(obs.get("task_id"))
-        self._use("alt" if "alt" in self.stacks and str(obs.get("task_id")) in ALT_TASKS else "see")
+        wanted = "alt" if self.task in ALT_TASKS else ("mesh" if self.task in MESH_TASKS else "see")
+        self._use(wanted if wanted in self.stacks else "see")
         self.arm = self.motion.Arm()
         try:
             packet = self.vision.observe(obs)
-            if self.reads == "alt" and not any(g.get("part") and (g.get("seat") or g.get("on")) for g in packet.get("goals", [])):
+            if self.reads != "see" and not any(g.get("part") and (g.get("seat") or g.get("on")) for g in packet.get("goals", [])):
                 raise RuntimeError("it read no job")     # (its own failures and its time limit come back as an empty packet)
         except Exception as exc:
-            if self.reads != "alt":
+            if self.reads == "see":
                 raise
-            print(f"[rc] second perception failed ({type(exc).__name__}: {exc}); the first reads this repetition", flush=True)
+            print(f"[rc] the {self.reads} perception failed ({type(exc).__name__}: {exc}); the first reads this repetition", flush=True)
             self._use("see")
             self.arm = self.motion.Arm()
             packet = self.vision.observe(obs)
         print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}"
-              + (" (second perception)" if self.reads == "alt" else ""), flush=True)
+              + ("" if self.reads == "see" else f" ({self.reads} perception)"), flush=True)
         survey = getattr(self.vision, "locate_surveyed", None)
         offsets = packet.get("survey_poses") or ([SURVEY_J1] if packet.get("survey") else [])
         if SURVEY and survey is not None and offsets:
@@ -369,7 +400,7 @@ class RCPolicy(Policy):
                 for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]
         shapes = {p.get("id"): str(p.get("catalogue") or "") for p in packet.get("parts", [])}
         careful = getattr(self, "task", "") in STAND_TASKS
-        if careful and not jobs:
+        if (careful or getattr(self, "task", "") in CAREFUL_TASKS) and not jobs:
             bolts = [name for name, kind in shapes.items() if kind.startswith("bolt")]
             if len(bolts) == 1:
                 jobs = [{"part": bolts[0], "seat": "tray", "on": "", "pose": "standing", "soft_pose": True}]

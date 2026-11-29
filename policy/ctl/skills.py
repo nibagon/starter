@@ -380,6 +380,39 @@ def choose_grasp(part, seat, pose, fixture, others, q_ref, turned=False):
     return best[1], best[2]
 
 
+def faced_grasp(part, seat, pose, fixture, q_ref, within=0.10):
+    """For a bolt standing on its head within `within` of the block: the grasp over its tip with the fingers opening
+    along the block's nearest face (opening along the base's y can bring a finger down on the block's top edge).
+    None when it does not apply or cannot be reached."""
+    if fixture is None:
+        return None
+    x, y, yaw = fixture
+    c_, s_ = math.cos(yaw), math.sin(yaw)
+    at = part["T"][:3, 3]
+    local = np.array([c_ * (at[0] - x) + s_ * (at[1] - y), -s_ * (at[0] - x) + c_ * (at[1] - y)])
+    nearest = np.clip(local, clear.BLOCK[0][:2], clear.BLOCK[1][:2])
+    away = local - nearest
+    gap = float(np.linalg.norm(away))
+    if not 1e-6 < gap < within:
+        return None
+    n_local = away / gap
+    along = np.array([-n_local[1], n_local[0]])                           # along the face, fixture frame
+    opening = np.array([c_ * along[0] - s_ * along[1], s_ * along[0] + c_ * along[1], 0.0])
+    described = {**part, "opening": opening}
+    try:
+        g = plan_grasp(described, seat, pose, fixture)
+    except (NotImplementedError, KeyError):
+        return None
+    if g.kind != "bolt on its head":
+        return None
+    q = solve(g.T_pick, q_ref, g.flip_ok)
+    back = g.T_pick.copy()
+    back[:3, 3] -= g.approach * g.retreat
+    if q is None or solve(back, q, g.flip_ok) is None:
+        return None
+    return g, described
+
+
 def solve(T_goal, q_ref, flip_ok=True):
     """Joint angles for a palm pose, found from q_ref; with flip_ok the hand may also be turned half a turn about
     its approach (the gripper is symmetric). Returns None when not reached."""
@@ -480,6 +513,11 @@ PICK_SHORT_BY = {"bolt on its head": 0.016, "bolt leaning": float(os.environ.get
 # the hand backs off this far first, so that nothing is pressed while the pads close (a leaning bolt sits near the
 # pads' ends: there the hand only stops pushing)
 PICK_SHORT_BACK = {"bolt on its head": 0.004, "bolt leaning": 0.001}
+# Set by the entry point for the repetitions of the tasks in RC_CAREFUL_TASKS: second ways of doing a job, taken
+# only after the first way has failed there (a failure in such a task scores nothing, so they cannot cost points).
+CAREFUL = False
+CAREFUL_SHORT = {"bolt on its head": 0.016, "bolt leaning": 0.009}      # held back within this of the grasp: close there
+CAREFUL_SHORT_SMALL = 0.004                                             # a leaning M16 (its shank already sits far out along the pads)
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
 LYING_ROLL_BELOW = float(os.environ.get("RC_LYING_ROLL_BELOW", "-0.004"))   # when the square grasp's modelled room at the block is below this
 REACH_RESTAGE = os.environ.get("RC_REACH_RESTAGE", "1") == "1"   # a lying bolt for a hole that is out of reach is moved first
@@ -719,7 +757,13 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
     if not ok and stage == "descent" and getattr(g, "rolled", False) and short < ROLLED_SHORT:
         ok = True                                             # rolled, a finger meets the table a few millimetres early: the shank is between the pads
         log(f"{g.kind}: closing there, at step {step()}")
-    if not ok and stage == "descent" and not getattr(g, "rolled", False) and short < PICK_SHORT * PICK_SHORT_BY.get(g.kind, 0.0):
+    allowed = PICK_SHORT * PICK_SHORT_BY.get(g.kind, 0.0)
+    if CAREFUL:
+        more = CAREFUL_SHORT.get(g.kind, 0.0)
+        if g.kind == "bolt leaning" and g.width < 0.020:
+            more = CAREFUL_SHORT_SMALL
+        allowed = max(allowed, more)
+    if not ok and stage == "descent" and not getattr(g, "rolled", False) and short < allowed:
         here = kin.palm(np.asarray(obs["joint_pos"], float))
         off = g.T_pick[:3, 3] - here[:3, 3]
         along = float(off @ g.approach)
@@ -2268,6 +2312,14 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     if relook is not None and part["shape"] == "nut" and abs(part["T"][2, 2]) < 0.5:
         look = camera_over(part["T"][:3, 3])              # a nut on edge is looked at from straight above first
     status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job))
+    if (CAREFUL and status and "could not get to the part" in status and g.kind == "bolt on its head" and not job.get("faced")):
+        job["faced"] = True
+        other = faced_grasp(part, seat, job.get("pose") or "", fixture, kin.HOME_Q)
+        if other is not None:
+            log(f"{name}: the hand was stopped on its way to the bolt; once more with the fingers along the block's face, at step {world.step()}")
+            g, part = other
+            hand[0] = g.open
+            status = yield from pick(arm, g, log, world.step, fixture, None, others, None, home_first=True)
     if status and g.kind == "bolt leaning" and "could not get to the part" in status and LEAN_TURN_RETRY:
         job["turned"] = not job.get("turned")                 # the other way the next time it is tried
     if (REACH_RESTAGE and status == "failed: the grasp is out of reach" and g.kind == "bolt lying" and seat["kind"] != "tray"
