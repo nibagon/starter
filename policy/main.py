@@ -568,4 +568,5 @@ class RCPolicy(Policy):
             print(f"[rc] act failed at step {obs.get('step')}: {type(exc).__name__}: {exc}", flush=True)
             traceback.print_exc()
             self.skill = None
+            self.second = "over"                              # (no second attempt after a failure: the hand's state is not known)
             return hold(self.last_grip)
