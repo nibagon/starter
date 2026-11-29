@@ -1,0 +1,76 @@
+{
+ "task_id": "tsx_24s_30n",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Stand the smaller bolt on its head in the tray.",
+  "Put the smaller bolt in the tray, standing on its head.",
+  "Place the smaller bolt upright on its head in the tray.",
+  "Pick up the smaller bolt and stand it on its head in the tray.",
+  "Set the smaller bolt on its head in the tray.",
+  "Move the smaller bolt to the tray and stand it on its head."
+ ],
+ "parts": [
+  {
+   "id": "goal",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.66,
+     -0.0395
+    ],
+    "jitter": [
+     0.06,
+     0.005
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "standing"
+   }
+  },
+  {
+   "id": "other",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.666,
+     -0.279
+    ],
+    "jitter": [
+     0.01,
+     0.01
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "leaning"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "goal",
+   "seat": "tray",
+   "pose": "standing"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "other",
+   "not_in": [
+    "tray"
+   ]
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ]
+}

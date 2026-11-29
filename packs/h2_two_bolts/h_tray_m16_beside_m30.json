@@ -1,0 +1,86 @@
+{
+ "task_id": "h_tray_m16_beside_m30",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Pick up the smaller bolt and place it in the tray.",
+  "Put the smaller bolt in the tray.",
+  "Drop the smaller bolt into the tray.",
+  "Move the smaller bolt to the tray.",
+  "Place the smaller bolt in the tray.",
+  "Set the smaller bolt down in the tray.",
+  "Carry the smaller bolt over to the tray.",
+  "The smaller bolt belongs in the tray."
+ ],
+ "parts": [
+  {
+   "id": "goal",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.028,
+     0.018
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 2,
+     "leaning": 1,
+     "standing": 1
+    }
+   }
+  },
+  {
+   "id": "other",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.34
+    ],
+    "jitter": [
+     0.028,
+     0.018
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 2,
+     "leaning": 1,
+     "standing": 1
+    }
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "goal",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false,
+ "decoys": [
+  {
+   "part": "other",
+   "not_in": [
+    "tray"
+   ]
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "washer_m16"
+  },
+  {
+   "part": "washer_m20"
+  }
+ ],
+ "spawn_swap": true
+}

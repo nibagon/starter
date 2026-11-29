@@ -1,0 +1,44 @@
+{
+ "task_id": "lt_30_d2",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Pick up the bolt and place it in the tray.",
+  "Put the bolt in the tray.",
+  "Move the bolt to the tray."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.66,
+     -0.1164
+    ],
+    "jitter": [
+     0.06,
+     0.005
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  }
+ ]
+}

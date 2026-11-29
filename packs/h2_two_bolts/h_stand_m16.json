@@ -1,0 +1,60 @@
+{
+ "task_id": "h_stand_m16",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Stand the bolt on its head in the tray.",
+  "Put the bolt in the tray, standing on its head.",
+  "Place the bolt upright on its head in the tray.",
+  "Pick up the bolt and stand it on its head in the tray.",
+  "Set the bolt on its head in the tray.",
+  "Move the bolt to the tray and stand it on its head.",
+  "Carry the bolt over to the tray and stand it on its head.",
+  "Stand the bolt upright in the tray."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.22
+    ],
+    "jitter": [
+     0.06,
+     0.06
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": {
+     "lying": 2,
+     "leaning": 1,
+     "standing": 1
+    }
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "tray",
+   "pose": "standing"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  },
+  {
+   "part": "nut_m24"
+  }
+ ]
+}

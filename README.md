@@ -1,10 +1,59 @@
-# Evaluation scenes, version 2
+# Evaluation scenes, version 3
 
 Practice tasks for the Reality Check simulator, written by us in the organisers' task format. They are our own
 guesses at what hidden tasks may look like, not the organisers' tasks. Each `.json` file in `packs/` holds one task.
 
 This branch is for the organisers' pack as updated on the afternoon of 28 Nov (the one with
-`contestants/SAFETY.md`). The first version of these scenes is on the branch `eval-scenes`.
+`contestants/SAFETY.md`). The first version of these scenes is on the branch `eval-scenes`, the second on
+`eval-scenes-v2`. Everything of version 2 is still here unchanged; version 3 adds 15 packs (316 tasks).
+
+## What changed since version 2
+
+Version 3 is about two goals, a bolt stood on its head in the tray and a washer put over a standing bolt, and about
+what makes a policy that normally completes them score nothing. Two such cases turned up in our own simulation under
+a wide variation profile. Both leave the arm standing still for the whole repetition (score 0.0), and each has a
+start here that reproduces it:
+
+1. **Clutter against the tip of a lying bolt.** With `clutter.touching` the simulator lays clutter 0-6 mm from a
+   task part, but never inside the part's grasp zone (`rc_engine/tasks/variation.py`, `grasp_zone`). For a lying
+   bolt that zone runs from 2 cm on the tip side of its middle to the under-head, so touching clutter can only end
+   up at the tip half, and only the long M30x100 sticks far enough out of the zone for a large part (the M36 nut,
+   the M33 washer) to lie against its tip. A reader that takes parts from their outlines can then lose the bolt (it
+   and the part beside it are one outline) or read it end for end (the tip looks like a head).
+   `wa_stand/wa_f_stand_m30_lying`, seed 12, profile `eval`: the bolt is not reported. Seeds 9, 66, 192, 215, 495
+   and 557 of the same task: read end for end. `tools/v3/family1_seeds.txt` lists the 86 seeds of 0-599 that have
+   a large part within 8 mm of the tip (`family1_seeds_600_2399.txt`: 310 more), written by `tools/v3/gen_family1.py`
+   from the simulator's own draw. A policy that stands a lying bolt by gripping its tip half meets the clutter
+   exactly where it grips; the half from the middle to the head is always free.
+2. **A leaning bolt with the fixture turned.** `ws_clutter/wsc_m30_leaning`, seed 45, profile `eval`: the fixture
+   is turned about 25 degrees, so the face the bolt leans on looks toward the robot. The bolt is seen exactly, but a
+   grasp that comes square to the wall from the open side has its stand-off pose outside the arm's safety box. The
+   same grasp turned 25 degrees about the bolt is within reach.
+
+Also new: 70 single-sentence tasks with wordings that are not in any practice pool (`h2_words`), and dense layouts
+of two bolts and of a washer with its bolt (`wc_*`). `tools/sweep_pictures.py` is the current version (it adds
+`--max_steps`; with `--max_steps 1` a run stops after the first look, which is enough to test how an instruction is
+read).
+
+| Pack | Tasks | What it contains |
+|---|---|---|
+| `h2_pose` | 18 | One bolt (M16x50, M24x70 or M30x100) starting lying, leaning or standing, in the public tray task's spawn square; goal: into the tray, or standing on its head in the tray. |
+| `h2_on` | 4 | A washer over a standing bolt, the four pairs that fit: M16 on M16, M20 on M16, M33 on M24, M33 on M30. |
+| `h2_two_bolts` | 18 | Stand a bolt in the tray: alone, or named by size beside a second bolt of another size. |
+| `h2_two_bolts_wide` | 18 | The same tasks with a `profiles/eval.json` at the validator's bounds. |
+| `h2_words` | 70 | One sentence per task: 30 new wordings of "stand the bolt on its head in the tray" (`wa00`-`wa29`) and 40 of "put the washer over the standing bolt" (`wb00`-`wb39`). |
+| `wc_two` | 54 | Two bolts in every combination of size and start pose (lying, leaning, standing), as close together as the simulator allows; the named one is to be stood in the tray. |
+| `wc_on` | 33 | A washer over a standing bolt with a second bolt or a second washer on the table, and close starts. |
+| `wc_on3` | 32 | A washer over a standing bolt in 32 fixed layouts: washer or bolt at the tray end of the fixture, the bolt under the block's face, a second standing bolt in line. |
+| `wc_lie` | 18 | One lying bolt 5-14 cm from the fixture block, to be stood in the tray. |
+| `wc_std` | 18 | One standing bolt 5-14 cm from the block. (The simulator shifts every task xy by (-0.066, -0.141): the block's -y face is at task y = +0.025.) |
+| `wc_hole` | 6 | The same starts with a hole as the goal. |
+| `wa_stand` | 9 | The nine stand tasks of `h2_pose` with a profile at the bounds: fixture 6 cm / 35 deg, side cameras 5 cm / 4 deg, light 0.6-1.4 and 3500-8000 K, up to four touching clutter parts from M36 nut, M33 washer, M12 nut, M12 washer. |
+| `wa_on` | 4 | `h2_on` with the same profile. |
+| `ws_clutter` | 6 | One bolt to stand (three sizes, lying or leaning) with a profile at the bounds and a clutter pool of washers M12-M33 and nuts M16-M36. |
+| `ws_washer` | 8 | A washer over a standing bolt with that profile; in half the tasks two washers of other sizes are in the clutter pool. |
+
+## The packs of version 2
 
 ## What changed since version 1
 
@@ -23,6 +72,7 @@ This branch is for the organisers' pack as updated on the afternoon of 28 Nov (t
 ```
 packs/   the task folders (one task per .json file) and HARD_INDEX.md
 tools/   the scripts that wrote and ran them (gen_tasks.py, matrix/gen_hard.py, run_pack.py, run_policy.py, sweep_pictures.py)
+tools/v3/  the generators of version 3's packs and the seed lists of the first case above
 ```
 
 | Pack | Tasks | What it contains |
@@ -45,7 +95,7 @@ tools/   the scripts that wrote and ran them (gen_tasks.py, matrix/gen_hard.py, 
 | `hand_a` | 4 | Hand-written: largest bolt to its hole, smallest nut to its pocket, washer over a standing bolt, washer then bolt through it into the largest hole. |
 | `hand_mismatch` | 4 | Hand-written mismatches: smaller nut in the larger pocket, medium bolt in the largest hole, M24 nut in the largest pocket, washer over the smallest bore. |
 
-Total: 452 task files. The `matrix_*` and `hard_*` tasks have `"visibility": "public"`; the hand-written packs use
+Version 2's total: 452 task files; with version 3's packs 768 in 33 folders. The `matrix_*` and `hard_*` tasks have `"visibility": "public"`; the hand-written packs use
 `"visibility": "hidden"` with a `wire_id`. `HARD_INDEX.md` is the index `gen_hard.py` writes; it also mentions a
 runner `hard_run.py`, which is not in this branch (`sweep_pictures.py --profile eval` does the same job).
 

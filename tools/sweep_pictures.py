@@ -20,8 +20,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENGINE = "D:/Hackathon/20261128RealityCheck/organiser_pack/contestant_pack_1128b/reality-check-practice/engine"
-POLICY = "D:/Hackathon/rcsim/mj/rcpolicy"
+ENGINE = os.environ.get("RC_ENGINE_DIR") or "D:/Hackathon/20261128RealityCheck/organiser_pack/contestant_pack_1128b/reality-check-practice/engine"
+POLICY = os.environ.get("RC_POLICY_DIR") or "D:/Hackathon/rcsim/mj/rcpolicy"
 
 
 def kind_of(goal):
@@ -106,6 +106,15 @@ def main():
     from rc_engine.tasks import builtin_catalog
     from run_policy import encode_obs
     from policy.main import RCPolicy
+    from rc_engine import arm_limits
+    peak = [0.0]                                              # the flange's real speed, highest physics substep of the run
+    real_speed = arm_limits.SafetyBox.speed
+
+    def watched(self, data):
+        v = real_speed(self, data)
+        peak[0] = max(peak[0], v)
+        return v
+    arm_limits.SafetyBox.speed = watched
 
     seeds = []
     for chunk in args.seeds.split(","):
@@ -143,6 +152,7 @@ def main():
             for g in goals:
                 g["kind"] = kind_of(g)
             log, result, first, spent, idle, fixture_seen = io.StringIO(), None, True, 0.0, 0, None
+            peak[0] = 0.0
             while env.step_count < args.max_steps:
                 body = encode_obs(env.spec, env.step_count, raw, 90)
                 body["episode_id"] = f"{task}-{seed}"
@@ -223,11 +233,12 @@ def main():
                 except Exception as exc:
                     g["end_error"] = f"{type(exc).__name__}: {exc}"
             peaks = getattr(env, "safety_peaks", {}) or {}
-            notes = [l[5:] for l in log.getvalue().splitlines() if l.startswith("[rc] ") and ("->" in l or "failed" in l or "skipped" in l or "look" in l)]
+            notes = [l[5:] for l in log.getvalue().splitlines() if l.startswith("[rc] ") and ("->" in l or "failed" in l or "skipped" in l or "look" in l or "stopped in" in l or "held back" in l
+                                                                                   or "nothing between" in l or "let go over" in l or "trying again" in l)]
             row = {"task": task, "seed": seed, "instruction": env.episode.instruction, "success": bool(result.success), "score": round(float(result.score), 2),
                    "steps": int(env.step_count), "quality": round(float(result.quality), 3), "limit": str(result.quality_limit or ""),
                    "jobs_ok": bool(jobs_ok), "issued": [list(map(str, x)) for x in issued], "goals": goals, "notes": notes,
-                   "force": round(float(peaks.get("tcp_force_n", 0.0))), "power": round(float(peaks.get("power_w", 0.0))), "act_s": round(spent, 1),
+                   "force": round(float(peaks.get("tcp_force_n", 0.0))), "power": round(float(peaks.get("power_w", 0.0))), "act_s": round(spent, 1), "flange_peak": round(peak[0], 3),
                    "stop": getattr(env, "protective_stop", None), "profile": args.profile,
                    "fixture": [round(float(v), 4) for v in (env.fixture_pose.x, env.fixture_pose.y, env.fixture_pose.yaw)],
                    "fixture_seen": fixture_seen}

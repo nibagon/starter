@@ -1,0 +1,63 @@
+{
+ "task_id": "wt_33_on_30",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Put the washer on the standing bolt.",
+  "Slip the washer over the standing bolt.",
+  "Place the washer over the standing bolt so that it rests on the bolt's head.",
+  "Drop the washer over the bolt.",
+  "Put the washer on the bolt."
+ ],
+ "parts": [
+  {
+   "id": "washer",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.66,
+     0.327
+    ],
+    "jitter": [
+     0.06,
+     0.005
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bolt",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.34
+    ],
+    "jitter": [
+     0.028,
+     0.018
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "washer",
+   "on": "bolt"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  }
+ ]
+}

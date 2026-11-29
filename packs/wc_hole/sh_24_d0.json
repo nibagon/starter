@@ -1,0 +1,43 @@
+{
+ "task_id": "sh_24_d0",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Insert the bolt into the middle hole.",
+  "Put the bolt in the middle hole."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.66,
+     -0.0395
+    ],
+    "jitter": [
+     0.06,
+     0.005
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "bore_m24"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  }
+ ]
+}

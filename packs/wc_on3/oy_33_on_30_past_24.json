@@ -1,0 +1,87 @@
+{
+ "task_id": "oy_33_on_30_past_24",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Put the washer on the larger bolt.",
+  "Slip the washer over the larger bolt.",
+  "Place the washer over the larger bolt so that it rests on the bolt's head.",
+  "Drop the washer over the larger bolt."
+ ],
+ "parts": [
+  {
+   "id": "washer",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.109
+    ],
+    "jitter": [
+     0.005,
+     0.005
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "lying"
+   }
+  },
+  {
+   "id": "bolt",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.3356
+    ],
+    "jitter": [
+     0.005,
+     0.005
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "standing"
+   }
+  },
+  {
+   "id": "other",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.2076
+    ],
+    "jitter": [
+     0.005,
+     0.005
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": "standing"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "washer",
+   "on": "bolt"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  }
+ ],
+ "decoys": [
+  {
+   "part": "other",
+   "not_in": [
+    "tray"
+   ]
+  }
+ ]
+}

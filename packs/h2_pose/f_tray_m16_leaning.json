@@ -1,0 +1,55 @@
+{
+ "task_id": "f_tray_m16_leaning",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Pick up the bolt and place it in the tray.",
+  "Put the bolt in the tray.",
+  "Drop the bolt into the tray.",
+  "Move the bolt to the tray.",
+  "Place the bolt in the tray.",
+  "Set the bolt down in the tray.",
+  "Carry the bolt over to the tray.",
+  "The bolt belongs in the tray."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.22
+    ],
+    "jitter": [
+     0.06,
+     0.06
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "leaning"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "tray"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  },
+  {
+   "part": "nut_m20"
+  },
+  {
+   "part": "nut_m24"
+  }
+ ]
+}

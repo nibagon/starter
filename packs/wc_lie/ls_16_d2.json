@@ -1,0 +1,45 @@
+{
+ "task_id": "ls_16_d2",
+ "kind": "tabletop",
+ "visibility": "public",
+ "instructions": [
+  "Stand the bolt on its head in the tray.",
+  "Put the bolt in the tray, standing on its head.",
+  "Place the bolt upright on its head in the tray."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.66,
+     -0.087
+    ],
+    "jitter": [
+     0.06,
+     0.005
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": "lying"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "tray",
+   "pose": "standing"
+  }
+ ],
+ "ordered": false,
+ "clutter": [
+  {
+   "part": "nut_m12"
+  },
+  {
+   "part": "nut_m16"
+  }
+ ]
+}
