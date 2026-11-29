@@ -2377,6 +2377,12 @@ def _pass(arm, world, jobs, placed, log, hand):
                         job.pop(key, None)
                     prepared = 0
                     continue
+            if (CAREFUL and REACH_TURN and status == "failed: the grasp is out of reach" and not job.get("reach_now")):
+                # the ways above have left the same refusal standing and nothing has been touched: the same job once
+                # more, and this time a leaning bolt may be taken with the hand turned about it (_one_job)
+                job["reach_now"] = True
+                prepared = 0
+                continue
             if isinstance(status, str) and status.startswith("failed") and not job.get("again") and i + 1 < len(jobs):
                 # before the next job is begun (goals may have to be met in order): is the part back on the table?
                 job["again"] = True
@@ -2514,7 +2520,7 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
             hand[0] = g.open
             status = yield from pick(arm, g, log, world.step, fixture, None, others, None, home_first=True)
     if (CAREFUL and REACH_TURN and status == "failed: the grasp is out of reach" and g.kind == "bolt leaning"
-            and not job.get("reach_turned")):
+            and job.get("reach_now") and not job.get("reach_turned")):
         # nothing has been touched: the same bolt with the hand turned about it, the way with the most room that
         # the arm can reach (pick()'s own test: the body 3 mm clear at the grasp and at the stand-off)
         job["reach_turned"] = True
