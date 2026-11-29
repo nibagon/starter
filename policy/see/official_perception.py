@@ -4,6 +4,7 @@ configure_environment()
 import base64
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from time import perf_counter
@@ -21,6 +22,7 @@ from .official_washer import moved_washer
 from .official_table_registration import raster,table_camera
 from .official_washer_pose import fit_washer_ring
 from .official_nut_pose import edge_maps, fit_nut
+from . import mesh_nut
 from .official_nut_yaw import observe_nut_yaw
 from .official_bolt_pose import fit_bolt, refine_standing_tip
 from .official_parts import Catalogue, component_lists, estimate_parts, nut_alternatives, refine_flat_washer, work_roi, yaw_rot
@@ -74,7 +76,9 @@ class OfficialPerception:
         self.hints=load(weights.parent)
         from .official_changed_parts import changed_parts
         self._changed_parts=changed_parts
-        self._fit_nut=fit_nut
+        self.mesh_nuts=mesh_nut.MeshNuts(assets)
+        self._masks=None
+        self._fit_nut=self._fit_nut_mesh
         self._nut_alternatives=nut_alternatives
         dense_path=weights.parent/"dense_masks_v3"/"masks.onnx"
         self.dense=dense_path.is_file()
@@ -109,6 +113,24 @@ class OfficialPerception:
         self._survey_context=(serial,obs.get("goal"),obs.get("instruction",""),home)
         packet.update(survey=needed,survey_id=serial)
         return packet
+
+    def _mesh_rigid(self,p,cameras,edges,lists):
+        mesh=self.mesh_nuts.meshes.get(p["catalogue"])
+        if mesh is None:
+            return p
+        lying=p["kind"]=="bolt" and abs(np.asarray(p["rot"])[2,0])<.5
+        return mesh_nut.refine_rigid(p,mesh,cameras,edges,self._masks,lists,turn=lying,flip=lying)
+
+    def _fit_nut_mesh(self,part,spec,cameras,edges,table,lists,recover=False):
+        """Flat and on-edge fits of the nut, then the projected-mesh refinement (RC_FIT, RC_MESH)."""
+        if recover or "both" not in set(os.environ.get("RC_FIT","both").split("+")):
+            return fit_nut(part,spec,cameras,edges,table,lists,recover=recover)
+        best=fit_nut(part,spec,cameras,edges,table,lists,both=True)
+        if "pose" in set(os.environ.get("RC_MESH","pose+bolt+washer").split("+")) and self._masks is not None:
+            refined=mesh_nut.refine(best,[best["catalogue"]],self.catalogue.specs,self.mesh_nuts,cameras,edges,self._masks,lists,table)
+            if refined is not None:
+                best=refined
+        return best
 
     def _observe(self,obs,start,deadline):
         def exhausted():
@@ -151,10 +173,15 @@ class OfficialPerception:
             masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
             goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
         lists=component_lists(masks,cameras,self.fixture)
+        self._masks=masks
         if self.hints is not None:
-            from .official_yolo_hints import apply
+            from .official_yolo_hints import apply, boxes_first
             before=perf_counter()
-            apply(lists,masks,self.hints.detect(live),self.hints.mode)
+            detections=self.hints.detect(live)
+            if os.environ.get("RC_ROI","1")=="1":
+                lists=boxes_first(lists,masks,detections,self.hints.mode)
+            else:
+                apply(lists,masks,detections,self.hints.mode)
             deadline+=perf_counter()-before
         parts=estimate_parts(masks,cameras,self.fixture,self.catalogue,refine=True,lists=lists,deadline=deadline)
         requested_nut="nut" in obs["instruction"].lower()
@@ -166,6 +193,9 @@ class OfficialPerception:
                    if p["kind"]=="bolt" else p for p in parts]
             parts=[self._fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,self.fixture.table,lists)
                    if p["kind"]=="nut" and perf_counter()<deadline else p for p in parts]
+            if "bolt" in set(os.environ.get("RC_MESH","pose+bolt+washer").split("+")):
+                parts=[self._mesh_rigid(p,cameras,edges,lists) if p["kind"]=="bolt" and perf_counter()<deadline else p
+                       for p in parts]
             def moved_nut(p):
                 evidence=[disappeared(p,cameras[i],masks[i],goal_masks[i]) for i in (1,2) if p["refs"][i]>=0]
                 return max((x for x in evidence if x is not None),default=0.)
@@ -208,6 +238,11 @@ class OfficialPerception:
             if right is not None:views.append((live[2],right))
             parts=[fit_washer_ring(p,self.catalogue.specs[p["catalogue"]],views,table)
                    if p["kind"]=="washer" and perf_counter()<deadline else p for p in parts]
+        if ("washer" in set(os.environ.get("RC_MESH","pose+bolt+washer").split("+")) and self._masks is not None
+                and any(p["kind"]=="washer" for p in parts)):
+            wedges=edge_maps(live)
+            parts=[self._mesh_rigid(p,cameras,wedges,lists) if p["kind"]=="washer" and perf_counter()<deadline else p
+                   for p in parts]
         if (goal_pose=="home" and deadline-perf_counter()>1.2 and
                 np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02 and
                 any(word in obs["instruction"].lower() for word in ("bolt","nut"))):

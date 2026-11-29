@@ -122,3 +122,45 @@ def apply(lists, masks, detections, mode):
                 item["only"] = (d["kind"], d["name"])
             items.append(item)
     return lists
+
+
+PAD = 0.15          # box margin for the box-first lists
+OWN = 0.25          # a mask component this much inside any box is left to the boxes
+
+
+def _iou(a, b):
+    x0, y0 = np.maximum(a[:2], b[:2])
+    x1, y1 = np.minimum(a[2:], b[2:])
+    inter = max(0., x1 - x0) * max(0., y1 - y0)
+    return inter / max(1., (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+def boxes_first(lists, masks, detections, mode):
+    """Box-first component lists (RC_ROI=1): each detection, after class-agnostic suppression, is one part; its
+    outline is the classifier's largest region inside the padded box, so touching parts stay apart. Mask components
+    that no box covers are kept as they were (the parts the detector missed)."""
+    out = []
+    for items, mask, dets in zip(lists, masks, detections):
+        kept = []
+        for d in sorted(dets, key=lambda d: -d["conf"]):
+            if all(_iou(d["box"], k["box"]) < 0.6 for k in kept):
+                kept.append(d)
+        new = []
+        for d in kept:
+            w, h = d["box"][2:] - d["box"][:2]
+            box = d["box"] + np.array([-w, -h, w, h]) * PAD
+            item = _component(mask, box)
+            if item is None or (item["area"] < 12 and d["conf"] < 0.5):
+                continue
+            fill = np.zeros(mask.shape, np.uint8)
+            cv2.fillPoly(fill, [item["contour"].astype(np.int32)], 1)
+            votes = np.bincount(mask[fill != 0], minlength=4)[1:].astype(float)
+            votes = votes / votes.sum() if votes.sum() else np.zeros(len(KINDS))
+            item["vote"] = (1 - WEIGHT) * votes + WEIGHT * np.eye(len(KINDS))[KINDS.index(d["kind"])]
+            item["yolo_added"] = True
+            if mode == "size":
+                item["only"] = (d["kind"], d["name"])
+            new.append(item)
+        new += [it for it in items if all(_cover(it["box"], d["box"]) < OWN for d in kept)]
+        out.append(new)
+    return out
