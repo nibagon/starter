@@ -73,7 +73,7 @@ CAREFUL_TASKS = {t for t in os.environ.get("RC_CAREFUL_TASKS", "2").split(",") i
 ALT_TASKS = {t for t in os.environ.get("RC_ALT_TASKS", "bolt_and_nut_to_fixture,1").split(",") if t}
 # The tasks read by the first perception with bolt and nut poses refined against the parts' meshes (policy/mesh),
 # played by the first controller.
-MESH_TASKS = {t for t in os.environ.get("RC_MESH_TASKS", "4").split(",") if t} - ALT_TASKS
+MESH_TASKS = {t for t in os.environ.get("RC_MESH_TASKS", "").split(",") if t} - ALT_TASKS
 
 
 class World:

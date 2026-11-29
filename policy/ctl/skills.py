@@ -540,6 +540,36 @@ HEAD_NEAR = float(os.environ.get("RC_HEAD_NEAR", "0.0"))        # a standing bol
 LEAN_TURN_FROM = float(os.environ.get("RC_LEAN_TURN_FROM", "0.020"))
 LEAN_TURN_RETRY = os.environ.get("RC_LEAN_TURN_RETRY", "1") == "1"   # after a stopped pick of a leaning bolt, the next try is with the hand turned
 LEAN_TURN_BELOW = float(os.environ.get("RC_LEAN_TURN_BELOW", "-0.025"))   # (modelled overlap of the square approach with a neighbour: stopped at -31, -31, -47 and -43 mm, passed at -17)
+# CAREFUL only. A lying bolt to be stood whose best way by the tip has less modelled room than this is moved to an open
+# spot first (restage). Within 5-9 cm of the block only the steep, turned ways are left for the short M16: at -1.9 mm
+# a finger link met the table, the pads closed beside the shank and the empty hand went to the tray ("let go over the
+# middle of the tray" / "done", the bolt still on the table), 4 of 4; at -0.9 mm the bolt was taken.
+TIP_ROOM_MIN = float(os.environ.get("RC_TIP_ROOM_MIN", "-0.0015"))
+# ... and so is one whose hand, at the grasp or its stand-off, is modelled this far into a neighbour (the hand comes in
+# over the tip, leaning back: a bolt standing 10 cm beyond the tip went between the gripper's inner links at -14, -36
+# and -39 mm and was carried into the tray with the hand; -5 and -9 mm passed)
+TIP_CROWD_BELOW = float(os.environ.get("RC_TIP_CROWD_BELOW", "-0.012"))
+# the bolt that is moved first is then taken as it would be for the tray, the hand rolled away from the block (square
+# from above, right under the block, the open hand came down on the block: "bolt lying: stopped in the descent, 8 mm
+# from the grasp", and the move was given up)
+RESTAGE_ROLL = os.environ.get("RC_RESTAGE_ROLL", "1") == "1"
+
+
+def _tip_crowded(g, fixture, others, q_ref):
+    """Whether a neighbour is in the open hand's way at a by-the-tip grasp or its stand-off (TIP_CROWD_BELOW)."""
+    if not others:
+        return False
+    above = g.T_pick.copy()
+    above[:3, 3] -= g.approach * g.retreat
+    for seed in _seeds(q_ref) + _seeds(kin.HOME_Q):          # the arm configuration pick() will take
+        q_above = solve(above, seed, g.flip_ok)
+        q_pick = None if q_above is None else solve(g.T_pick, q_above, g.flip_ok)
+        if q_pick is None or clear.clearance(q_pick, fixture)[0] <= 0.003 or clear.clearance(q_above, fixture)[0] <= 0.003:
+            continue
+        alone = min(clear.clearance(q, fixture, command=g.open)[0] for q in (q_pick, q_above))
+        crowded = min(clear.clearance(q, fixture, command=g.open, others=others)[0] for q in (q_pick, q_above))
+        return crowded < alone - 1e-6 and crowded < TIP_CROWD_BELOW
+    return False
 # bolts at least this thick, taken leaning, are set down and taken again. OFF (no bolt is 1 m thick): measured from
 # pictures on 18 runs it cost 145 steps, took two runs past the 600-step limit and did not make the seating more exact
 RELAY_FROM = float(os.environ.get("RC_RELAY_FROM", "1.0"))
@@ -1131,6 +1161,12 @@ def restage(arm, world, name, part, fixture, others, log):
     the robot. Returns None when done (the world then knows where it lies), else why not."""
     tray = {"kind": "tray"}
     g = plan_grasp(part, tray, "")
+    if CAREFUL and RESTAGE_ROLL and fixture is not None:     # beside the block: the hand rolled away from it, as for the tray
+        try:
+            g = choose_grasp({k: v for k, v in part.items() if k != "roll"}, tray, "", fixture, others, arm.target)[0]
+        except (NotImplementedError, KeyError):
+            pass
+    floor = ROLLED_CLEAR if CAREFUL and getattr(g, "rolled", False) else 0.0
     q_pick = solve(g.T_pick, arm.target, g.flip_ok)
     if q_pick is None:
         return "failed: the bolt is out of reach from above too"
@@ -1158,7 +1194,7 @@ def restage(arm, world, name, part, fixture, others, log):
             T_palm = T @ np.linalg.inv(guess)
             T_palm[2, 3] += 0.002
             q_put, ok = kin.ik(T_palm, q_pick)
-            if not ok or clear.clearance(q_put, fixture, command=g.open, others=others or None)[0] < 0.0:
+            if not ok or clear.clearance(q_put, fixture, command=g.open, others=others or None)[0] < floor:
                 continue
             cost = float(np.linalg.norm(centre[:2] - now[:2, 3]))
             if best is None or cost < best[0]:
@@ -2323,7 +2359,11 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
             log(f"{name}: {why}; taking it from the side after all, at step {world.step()}")
     if g.kind == "bolt lying, by the tip" and not job.get("staged"):
         reach = _within_reach(g, fixture)
-        if reach is None:                                    # no way of taking it by the tip where it lies
+        poor = CAREFUL and reach is not None and (reach < TIP_ROOM_MIN or _tip_crowded(g, fixture, others, arm.target))
+        if poor:
+            log(f"{name}: no good way of taking it by the tip where it lies (room {reach * 1000:.1f} mm"
+                f"{', a neighbour in the way' if reach >= TIP_ROOM_MIN else ''}); moving it first, at step {world.step()}")
+        if reach is None or poor:                            # no way, or (CAREFUL) no good way, of taking it by the tip where it lies
             job["staged"] = True
             why = yield from restage(arm, world, name, part, fixture, others, log)
             if why is None:
