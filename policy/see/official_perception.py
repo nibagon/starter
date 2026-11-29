@@ -52,6 +52,11 @@ class OfficialPerception:
         from .official_reinspection import locate_again
         return locate_again(self,obs,expected,budget_seconds=budget_seconds)
 
+    def held_pose(self,obs,expected_T_base_part,catalogue):
+        from .official_held_bolt import held_pose
+        return held_pose(obs,expected_T_base_part,catalogue,masks=self.masks,
+                         side_cameras=getattr(self,"side_cameras",{}))
+
     def verify_held(self,obs,expected_T_base_part,catalogue):
         """Test a lifted bolt with the step-zero camera calibrations and the loaded pixel classifier."""
         from .official_held_bolt import verify_held
@@ -111,7 +116,7 @@ class OfficialPerception:
         return mesh_nut.refine_rigid(p,mesh,cameras,edges,self._masks,lists,turn=lying,flip=lying)
 
     def _fit_nut(self,p,cameras,edges,lists):
-        mode=set(os.environ.get("RC_FIT","both").split("+"))
+        mode=set(os.environ.get("RC_FIT","both+sizes").split("+"))
         table=self.fixture.table
         if not mode&{"both","sizes"}:
             return fit_nut(p,self.catalogue.specs[p["catalogue"]],cameras,edges,table,lists)
@@ -256,6 +261,11 @@ class OfficialPerception:
             from .official_changed_parts import changed_parts
             changed_parts(self,parts,live,goal,masks,cameras,
                           rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]),deadline)
+        if (os.environ.get("RC_SPLIT","1")=="1" and "bolt" in obs["instruction"].lower() and perf_counter()<deadline):
+            from .official_touching_groups import revisit
+            self.split_touching_groups=self.check_cropped_bolt_direction=True
+            aligned_views=np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02
+            revisit(self,parts,live,goal,masks,cameras,lists,pose,aligned_views,deadline)
         parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
         for i,p in enumerate(parts):
             p["id"]=f'{p["kind"]}_{i}'

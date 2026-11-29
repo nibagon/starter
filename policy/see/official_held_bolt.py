@@ -213,3 +213,21 @@ def verify_held(obs, expected_T_base_part, catalogue, *, masks=None, side_camera
     distance_mm=1000*np.linalg.norm(corrected[:3,3]-np.asarray(expected_T_base_part)[:3,3])
     return bool(distance_mm<=5 and agreement>=.22 and prominence>=.07),None
 
+
+
+def held_pose(obs, expected_T_base_part, catalogue, *, masks=None, side_cameras=None):
+    """The held bolt's measured pose in the base frame (wrist fit, depth from the side cameras), or None when the
+    fit is not trusted."""
+    fit=measure(obs,expected_T_base_part,catalogue,masks)
+    if fit is None:
+        return None
+    pose,quality,shift_mm,tilt_deg=fit
+    if not accepts(quality,shift_mm,tilt_deg) or not side_cameras:
+        return None
+    depth=side_depth(obs,pose,catalogue,side_cameras,masks if masks is not None else deployed_masks())
+    if depth is None:
+        return None
+    corrected,agreement,prominence=depth
+    if agreement<.22 or prominence<.07:
+        return None
+    return corrected

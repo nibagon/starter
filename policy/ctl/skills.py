@@ -241,16 +241,24 @@ def plan_grasp(part, seat, pose="", fixture=None):
         t = part["thickness"]
         proud = max(0.006, t - (seat["top_z"] - seat["floor_z"]) - 0.003) if seat["kind"] == "hex_pocket" else t
         grasps = []
+        tilt = float(part.get("edge_tilt", 0.0))      # (alternatives) the approach turned about the opening, out of the nut's plane
         for m in slanted:
             d = np.cross(n_a, m)                       # along the flat, in the nut's own plane
             if d[2] > 0:
                 d = -d
+            if tilt:
+                d = _about(m, tilt) @ d
+                if d[2] > -0.2:
+                    continue
             side = -1.0 if float(np.cross(m, d) @ n_a) > 0 else 1.0   # the face the pads sit on: it ends up on top, camera side up
             p = c + n_a * side * (t / 2 - proud + kin.PAD_HALF_WIDTH) + d * 0.004
-            g = Grasp(d, m, p, part["across_flats"], T, kind="nut on edge", retreat=0.06, flip_ok=False)
+            g = Grasp(d, m, p, part["across_flats"], T, kind="nut on edge", retreat=0.06, flip_ok=bool(part.get("edge_flip")))
             g.up_sign = side
             grasps.append(g)
-        return min(grasps, key=lambda g: abs(float(g.approach[1])) - float(g.approach[0]) * 0.2)   # the one reaching away from the robot
+        grasps.sort(key=lambda g: abs(float(g.approach[1])) - float(g.approach[0]) * 0.2)   # the one reaching away from the robot first
+        if not grasps:
+            raise NotImplementedError("nut on edge, no approach from above")
+        return grasps[int(part.get("edge_pick", 0)) % len(grasps)]
     raise NotImplementedError(f"{shape} on edge")
 
 
@@ -375,6 +383,39 @@ def choose_grasp(part, seat, pose, fixture, others, q_ref, turned=False):
     return best[1], best[2]
 
 
+def nut_alternatives(part, seat, pose, fixture):
+    """Other ways of taking a nut than the first choice: lying flat, across its other two pairs of flats; on edge,
+    across the other slanted flat."""
+    out = []
+    if abs(part["T"][2, 2]) > 0.8:
+        for k in (1, 2):
+            T = part["T"].copy()
+            T[:3, :3] = T[:3, :3] @ _rot_z(k * math.pi / 3)
+            described = {**part, "T": T}
+            try:
+                out.append((plan_grasp(described, seat, pose, fixture), described))
+            except NotImplementedError:
+                pass
+    else:
+        scored = []
+        for pick_ in (0, 1):
+            for tilt in (0.0, 0.35, -0.35, 0.7, -0.7):
+                for flip in (False, True):
+                    if pick_ == 0 and tilt == 0.0 and not flip:
+                        continue                              # the first choice, already refused
+                    described = {**part, "edge_pick": pick_, "edge_tilt": tilt, "edge_flip": flip}
+                    try:
+                        g = plan_grasp(described, seat, pose, fixture)
+                    except NotImplementedError:
+                        continue
+                    room = _within_reach(g, fixture)
+                    if room is not None:
+                        scored.append((room, abs(tilt), g, described))
+        scored.sort(key=lambda r: (r[0] < 0.003, r[1], -r[0]))   # room for the fingers first, then the least tilt
+        out = [(g, d_) for _r, _t, g, d_ in scored[:3]]
+    return out
+
+
 def solve(T_goal, q_ref, flip_ok=True):
     """Joint angles for a palm pose, found from q_ref; with flip_ok the hand may also be turned half a turn about
     its approach (the gripper is symmetric). Returns None when not reached."""
@@ -477,11 +518,15 @@ PICK_SHORT_BY = {"bolt on its head": 0.016, "bolt leaning": float(os.environ.get
 PICK_SHORT_BACK = {"bolt on its head": 0.004, "bolt leaning": 0.001}
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
 LYING_ROLL_BELOW = float(os.environ.get("RC_LYING_ROLL_BELOW", "-0.004"))   # when the square grasp's modelled room at the block is below this
+TAMP_PLAY = float(os.environ.get("RC_TAMP_PLAY", "0.0015"))         # a washer whose bore is within this of its bolt's shank is pressed flat after release (0: never)
+TAMP_STEPS = int(os.environ.get("RC_TAMP_STEPS", "10"))
+REACH_TURN = os.environ.get("RC_REACH_TURN", "1") == "1"   # a leaning bolt out of reach: taken with the hand turned about it
+NUT_ALT = os.environ.get("RC_NUT_ALT", "1") == "1"   # a nut whose grasp is out of reach: its other flat pairs / other slanted flat
 REACH_RESTAGE = os.environ.get("RC_REACH_RESTAGE", "1") == "1"   # a lying bolt for a hole that is out of reach is moved first
 LEAN_BALANCE = os.environ.get("RC_LEAN_BALANCE", "1") == "1"     # a leaning bolt for the tray is taken at its balance point
 # (the M24 and M30 only: with true positions the turn won 4 runs of the M24 next to a standing M30 and lost 7 of
 # the M16, whose shorter shank leaves a turned finger no room between wall and table)
-HEAD_NEAR = float(os.environ.get("RC_HEAD_NEAR", "0.0"))        # a standing bolt nearer the block than this is taken with the fingers along the block's face (0: never)
+HEAD_NEAR = float(os.environ.get("RC_HEAD_NEAR", "0.10"))        # a standing bolt nearer the block than this is taken with the fingers along the block's face (0: never)
 LEAN_TURN_FROM = float(os.environ.get("RC_LEAN_TURN_FROM", "0.020"))
 LEAN_TURN_RETRY = os.environ.get("RC_LEAN_TURN_RETRY", "1") == "1"   # after a stopped pick of a leaning bolt, the next try is with the hand turned
 LEAN_TURN_BELOW = float(os.environ.get("RC_LEAN_TURN_BELOW", "-0.025"))   # (modelled overlap of the square approach with a neighbour: stopped at -31, -31, -47 and -43 mm, passed at -17)
@@ -1554,7 +1599,7 @@ def _centre_m30_head(arm, part, seat, shift):
         yield arm.toward(q, 0.4), tight
 
 
-def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
+def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None, inhand=None):
     """Carry the held part to its seat and let go. Among the equivalent ways of presenting the part and the arm
     configurations that reach them, takes the one with the arm clear of table and fixture and the least travel."""
     held = held_spheres(g, part)
@@ -1723,6 +1768,21 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
             if float(np.linalg.norm(d_)) < 0.006:
                 shift = d_
                 log(f"seat seen {shift[0] * 1000:+.1f}, {shift[1] * 1000:+.1f} mm from the first estimate at step {step()}")
+        if inhand is not None and part["shape"] == "bolt":
+            palm_now = kin.palm(np.asarray(obs["joint_pos"], float))
+            T_meas = inhand(obs, palm_now @ g.T_palm_part, part.get("catalogue"))
+            if T_meas is not None:
+                T_plan = kin.palm(q_rel)
+                T_goal = T_plan @ g.T_palm_part
+                entry = np.array([seat["xy"][0] + shift[0], seat["xy"][1] + shift[1], seat["top_z"], 1.0])
+                p_part = np.linalg.inv(T_goal) @ entry          # the bolt's point meant to meet the seat's mouth
+                there = T_plan @ (np.linalg.inv(palm_now) @ T_meas) @ p_part
+                d_ = entry[:2] - there[:2]
+                if float(np.linalg.norm(d_)) < HELD_MAX:
+                    shift = shift + d_
+                    log(f"held bolt off by {-d_[0] * 1000:+.1f}, {-d_[1] * 1000:+.1f} mm at the seat ({mode or 'carried'}): release moved, at step {step()}")
+                else:
+                    log(f"held bolt measured {float(np.linalg.norm(d_)) * 1000:.1f} mm off: not trusted, at step {step()}")
     if ok:
         T_release = kin.palm(q_rel)
         T_release[:2, 3] += shift
@@ -1795,6 +1855,32 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
             break
     for _ in range(after):
         yield arm.hold(), g.open
+    if (TAMP_PLAY > 0.0 and seat["kind"] == "on_bolt" and part["shape"] == "washer"
+            and float(part.get("hole") or 1.0) - float(seat.get("diameter") or 0.0) < TAMP_PLAY):
+        # a washer that fits its standing bolt closely can wedge part-way down the shank: pressed flat onto the head
+        shank, rim = float(seat["diameter"]), float(part["outer_diameter"])
+        shut = kin.command_for_gap(0.5 * (shank + rim))
+        q_up = raised(arm.target, 0.5 * rim * 0.75 + part["thickness"] + 0.004)
+        q_dn = None
+        if q_up is not None:
+            T_dn = kin.palm(q_up).copy()
+            T_dn[2, 3] += seat["top_z"] + part["thickness"] + 0.0005 - pads_lowest(T_dn, shut)
+            q_dn, found = kin.ik(T_dn, q_up)
+            q_dn = q_dn if found else None
+        if q_dn is not None and kin.safety_margin(q_dn)[0] > 0.02:
+            yield from move(arm, q_up, g.open, tol=0.004, max_steps=15)
+            last = None
+            for _ in range(12):
+                obs = yield arm.hold(), shut
+                if last is not None and abs(obs["gripper"] - last) < 0.004:
+                    break
+                last = obs["gripper"]
+            for _ in range(TAMP_STEPS):
+                yield arm.toward(q_dn, 0.25), shut
+            for _ in range(2):
+                yield arm.hold(), shut
+            yield from move(arm, q_up, shut, tol=0.006, max_steps=15)
+            log(f"washer pressed down onto the bolt's head at step {step()}")
     g.q_retreat = q_over
     if tray:
         # straight up, until the pads are 3 cm above the top of what was just put down (a standing bolt is tall)
@@ -1874,6 +1960,10 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     return None
 
 
+CHECK = os.environ.get("RC_CHECK", "1") in ("1", "2")
+# 2: also, above the seat, the held bolt measured in the cameras moves the release so its entry point meets the seat
+CHECK_SEAT = os.environ.get("RC_CHECK", "0") == "2"
+HELD_MAX = float(os.environ.get("RC_HELD_MAX", "0.004"))           # m: a larger measured offset is not trusted                      # re-perceive from the start pose between jobs; redo a placed part found back on the table
 RESEAT = os.environ.get("RC_RESEAT", "0") == "1"                    # take a seated bolt by its head once more and set it down square
 RESEAT_UP_TO = float(os.environ.get("RC_RESEAT_UP_TO", "0.026"))    # bolts no thicker than this (the M30's head does not sit in the chamfer)
 RESEAT_LIFT = float(os.environ.get("RC_RESEAT_LIFT", "0.003"))
@@ -2033,6 +2123,8 @@ def run_jobs(arm, world, jobs, log=print):
 def _pass(arm, world, jobs, placed, log, hand):
     """Each job once, in order."""
     for i, job in enumerate(jobs):
+        if CHECK and i > 0:
+            yield from _checkpoint(arm, world, jobs[:i], placed, log, hand)
         prepared = 0
         while True:
             status = yield from _one_job(arm, world, job, placed, log, hand, last=(i + 1 == len(jobs)))
@@ -2087,10 +2179,39 @@ def _pass(arm, world, jobs, placed, log, hand):
         job["ended"] = job.get("ended", []) + [str(status)]
 
 
+def _checkpoint(arm, world, done, placed, log, hand):
+    """The whole perception again from the start pose: fresh poses for the parts still on the table, and any part
+    reported placed but seen back on the table is done once more."""
+    try:
+        back = yield from look_from_home(arm, world, world.fixture(), log,
+                                         [s_ for spheres_ in placed.values() for s_ in spheres_])
+    except Exception:
+        back = None
+    if not back:
+        return
+    for j in done:
+        if j["part"] not in back or j.get("checked") or not str(j.get("ended", [""])[-1]).startswith("done"):
+            continue
+        j["checked"] = True
+        log(f"{j['part']}: placed but seen back on the table; doing it again, at step {world.step()}")
+        placed.pop(j["part"], None)
+        for key in ("laid", "staged", "relaid"):
+            j.pop(key, None)
+        status = yield from _one_job(arm, world, j, placed, log, hand)
+        j["ended"] = j.get("ended", []) + [str(status)]
+
+
+TRAY_FAST = os.environ.get("RC_TRAY_FAST", "1") == "1"   # a job into the tray: quicker settles and looser tolerances
+TRAY_FAST_VALUES = {"PICK_LINE": 0.018, "PICK_STILL": 0.3, "PICK_TOL": 0.006, "TRAY_LINE": 0.02, "TRAY_STILL": 0.6, "TRAY_TOL": 0.012}
+_EXACT_VALUES = {k: globals()[k] for k in TRAY_FAST_VALUES}
+
+
 def _one_job(arm, world, job, placed, log, hand, last=False):
     """One part to its seat. Returns "done", "skipped", "failed: ..." or "lay it down first" (a standing bolt was laid
     down and looked at again: call once more)."""
     name, label = job["part"], job["seat"] or f"on {job.get('on')}"
+    if TRAY_FAST:
+        globals().update(TRAY_FAST_VALUES if job.get("seat") == "tray" and not job.get("pose") else _EXACT_VALUES)
     fixture = None
     try:
         part, seat, fixture = world.part(name), _seat_for(world, job), world.fixture()
@@ -2155,6 +2276,43 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     if relook is not None and part["shape"] == "nut" and abs(part["T"][2, 2]) < 0.5:
         look = camera_over(part["T"][:3, 3])              # a nut on edge is looked at from straight above first
     status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job))
+    if NUT_ALT and status == "failed: the grasp is out of reach" and part["shape"] == "nut" and not job.get("nut_alt"):
+        job["nut_alt"] = True
+        if os.environ.get("RC_TRACE") == "1":
+            print(f"   TRACE nut out of reach: T={np.round(part['T'], 3).tolist()} approach={np.round(g.approach, 3).tolist()} "
+                  f"pads={np.round(g.pad_point, 3).tolist()} arm={np.round(arm.target, 2).tolist()}", flush=True)
+        for g2, part2 in nut_alternatives(part, seat, job.get("pose") or "", fixture):
+            log(f"{name}: grasp out of reach; trying the {g2.kind} grasp across other flats, at step {world.step()}")
+            hand[0] = g2.open
+            status = yield from pick(arm, g2, log, world.step, fixture, None, others)
+            if status != "failed: the grasp is out of reach":
+                g, part = g2, part2
+                break
+    if (REACH_TURN and status == "failed: the grasp is out of reach" and g.kind == "bolt leaning" and not job.get("reach_turned")):
+        # nothing has been touched: the same bolt with the hand turned about it, the reachable way with the most room
+        job["reach_turned"] = True
+        best = None
+        for deg in (-25.0, 25.0, -45.0, 45.0, -65.0, 65.0):
+            described = {**part, "turn": math.radians(deg)}
+            try:
+                other = plan_grasp(described, seat, job.get("pose") or "", fixture)
+            except (NotImplementedError, KeyError):
+                continue
+            room = _within_reach(other, fixture)
+            if room is None:
+                continue
+            q_ = solve(other.T_pick, kin.HOME_Q, other.flip_ok)
+            if q_ is not None and others:
+                room = min(room, clear.clearance(q_, fixture, command=other.open, others=others)[0])
+            if best is None or room > best[0]:
+                best = (room, other, described, deg)
+            if room > 0.010:
+                break
+        if best is not None:
+            log(f"{name}: out of reach; taken with the hand turned {best[3]:+.0f} deg about the bolt (room {best[0] * 1000:.0f} mm), at step {world.step()}")
+            g, part = best[1], best[2]
+            hand[0] = g.open
+            status = yield from pick(arm, g, log, world.step, fixture, None, others, None, home_first=True)
     if status and g.kind == "bolt leaning" and "could not get to the part" in status and LEAN_TURN_RETRY:
         job["turned"] = not job.get("turned")                 # the other way the next time it is tried
     if (REACH_RESTAGE and status == "failed: the grasp is out of reach" and g.kind == "bolt lying" and seat["kind"] != "tray"
@@ -2194,7 +2352,11 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
         if hasattr(world, "refine_seat") and job["seat"] and seat["kind"] in ("hole_vertical", "hex_pocket") and not job.get("seat_shift"):
             def reseat(obs, seat_id=job["seat"]):
                 return world.refine_seat(seat_id, obs)
-        status = yield from place(arm, g, part, seat, fixture, log, world.step, others, reseat)
+        inhand = None
+        if CHECK_SEAT and reseat is not None and hasattr(world, "held_pose"):
+            def inhand(obs, T_expected, catalogue):
+                return world.held_pose(obs, T_expected, catalogue)
+        status = yield from place(arm, g, part, seat, fixture, log, world.step, others, reseat, inhand)
         if TRAY_RESCUE and seat["kind"] == "tray" and status in ("failed: could not get to the seat", "failed: the seat is out of reach"):
             why = status
             if (yield from drop_in_tray(arm, g, part, seat, fixture, log, world.step, others)):

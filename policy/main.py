@@ -68,6 +68,7 @@ class World:
         self.base, self.nut_yaw, self.seat_look, self.edge_look = base, nut_yaw, seat_look, edge_look
         self.moved, self.again, self.packet, self.rebuild = {}, None, None, None
         self.survey_fn = None
+        self.held_fn = None
         self.step_index = 0
 
     def step(self):
@@ -159,6 +160,18 @@ class World:
         if centre is None:
             return None
         return np.asarray(centre, float)[:2]
+
+    def held_pose(self, obs, T_expected, catalogue):
+        """The held part's pose in the base frame measured from the cameras, or None."""
+        raw = obs.get("raw")
+        if raw is None or self.held_fn is None:
+            return None
+        try:
+            T = self.held_fn(raw, T_expected, catalogue)
+        except Exception as exc:  # a failed look must not cost the job
+            print(f"[rc] held look failed: {type(exc).__name__}: {exc}", flush=True)
+            return None
+        return None if T is None else np.asarray(T, float)
 
     def wants_second_look(self, part, seat):
         if NUT_SECOND_LOOK == "0" or part["shape"] != "nut" or seat["kind"] != "hex_pocket":
@@ -257,7 +270,7 @@ class RCPolicy(Policy):
             return
         jobs, world = self._plan(packet, t0)
         if jobs:
-            self.skill = self.skills.run_jobs(self.arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True))
+            self.skill = self._runner().run_jobs(self.arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True))
             self.action = next(self.skill)
 
     def _surveyed(self, packet, survey, offsets, t0):
@@ -285,13 +298,17 @@ class RCPolicy(Policy):
         jobs, world = self._plan(packet, t0)
         if not jobs:
             return "nothing to do"
-        return (yield from self.skills.run_jobs(arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True)))
+        return (yield from self._runner().run_jobs(arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True)))
+
+    def _runner(self):
+        return self.skills
 
     def _plan(self, packet, t0):
         """The world and the jobs for a perception packet."""
         world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
         world.again, world.packet, world.rebuild = getattr(self.vision, "locate_again", None), packet, self.ControllerWorld
         world.survey_fn = getattr(self.vision, "locate_surveyed", None) if SURVEY else None
+        world.held_fn = getattr(self.vision, "held_pose", None)
         world.step_index = getattr(getattr(self, "world", None), "step_index", 0)
         self.world = world
         goals = packet.get("goals", [])
