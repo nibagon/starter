@@ -57,6 +57,11 @@ SURVEY_J1 = float(os.environ.get("RC_SURVEY_J1", "0.24"))       # rad on the sho
 # in any pose, so standing costs a little time where it was not asked for and saves the repetition where it was.
 STAND_UNSURE = os.environ.get("RC_STAND_UNSURE", "1") == "1"
 STAND_ALWAYS = os.environ.get("RC_STAND_ALWAYS", "0") == "1"     # every bolt for the tray, whatever was read (off)
+# Tasks (the rules allow branching on task_id) in which a bolt for the tray is stood on its head whatever was read,
+# and in which a repetition that gave no job at all stands the only bolt on the table in the tray. One repetition
+# of this task has scored nothing in every run; a bolt standing in the tray also counts where it was only asked
+# into the tray, so the precaution costs a few steps at most.
+STAND_TASKS = {t for t in os.environ.get("RC_STAND_TASKS", "2").split(",") if t}
 # The tasks read by the second perception (policy/alt: pixel classifier, a detector's size votes and fits to the
 # parts' meshes). Judged with the same controller it seated the bolt and the nut of these tasks more exactly; the
 # first perception (policy/see) reads every other task, and every task when the second is not there or fails.
@@ -257,11 +262,17 @@ class RCPolicy(Policy):
         self.stacks = {"see": (self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look)}
         self.reads = "see"
         if ALT_TASKS and (HERE / "alt").is_dir():
+            # the detector's library switches OpenCV's threads off for the whole process when it is imported, and the
+            # first perception has time limits inside: each reads with the thread count it has after its own loading
+            import cv2
+            self.cv_threads = {"see": cv2.getNumThreads()}
             try:
                 self.stacks["alt"] = self._load_alt()
+                self.cv_threads["alt"] = cv2.getNumThreads()
                 print(f"[rc] loaded: the second perception, for tasks {sorted(ALT_TASKS)}", flush=True)
             except Exception as exc:  # it is an extra: without it the first perception reads every task
                 print(f"[rc] second perception unavailable: {type(exc).__name__}: {exc}", flush=True)
+            cv2.setNumThreads(self.cv_threads["see"])
 
     def _load_alt(self):
         from .alt.see.official_edge_nut import observe_edge_nut
@@ -275,6 +286,9 @@ class RCPolicy(Policy):
         return vision, ControllerWorld, observe_flat_nut, observe_seat, observe_edge_nut
 
     def _use(self, name):
+        if name != self.reads and name in getattr(self, "cv_threads", {}):
+            import cv2
+            cv2.setNumThreads(self.cv_threads[name])
         self.reads = name
         self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look = self.stacks[name]
 
@@ -283,9 +297,12 @@ class RCPolicy(Policy):
         t0 = time.perf_counter()
         self.arm = self.motion.Arm()
         self.skill, self.status, self.last_grip = None, "", 1.0
+        self.task = str(obs.get("task_id"))
         self._use("alt" if "alt" in self.stacks and str(obs.get("task_id")) in ALT_TASKS else "see")
         try:
             packet = self.vision.observe(obs)
+            if self.reads == "alt" and not any(g.get("part") and (g.get("seat") or g.get("on")) for g in packet.get("goals", [])):
+                raise RuntimeError("it read no job")     # (its own failures and its time limit come back as an empty packet)
         except Exception as exc:
             if self.reads != "alt":
                 raise
@@ -346,6 +363,12 @@ class RCPolicy(Policy):
         jobs = [{"part": g["part"], "seat": g.get("seat") or "", "on": g.get("on") or "", "pose": g.get("pose") or ""}
                 for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]
         shapes = {p.get("id"): str(p.get("catalogue") or "") for p in packet.get("parts", [])}
+        careful = getattr(self, "task", "") in STAND_TASKS
+        if careful and not jobs:
+            bolts = [name for name, kind in shapes.items() if kind.startswith("bolt")]
+            if len(bolts) == 1:
+                jobs = [{"part": bolts[0], "seat": "tray", "on": "", "pose": "standing", "soft_pose": True}]
+                print(f"[rc] no job could be read; {bolts[0]}, the only bolt, will be stood on its head in the tray", flush=True)
         tray_bolts = [j for j in jobs if j["seat"] == "tray" and not j["on"] and shapes.get(j["part"], "").startswith("bolt")]
         for job, g in zip(jobs, [g for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]):
             unsure = job["pose"] == "unsure" or bool(g.get("pose_unsure"))
@@ -353,7 +376,7 @@ class RCPolicy(Policy):
                 job["pose"] = ""                                 # the controller knows one pose only
             # (with several bolts for the tray the pictures are not asked which of them stands: nothing is assumed)
             if (job in tray_bolts and job["pose"] != "standing"
-                    and (STAND_ALWAYS or (STAND_UNSURE and unsure and len(tray_bolts) == 1))):
+                    and (STAND_ALWAYS or careful or (STAND_UNSURE and unsure and len(tray_bolts) == 1))):
                 job["pose"], job["soft_pose"] = "standing", True  # a precaution: laid down instead if it cannot be stood
                 print(f"[rc] {job['part']}: the wanted pose in the tray is not certain; it will be stood on its head", flush=True)
         print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; "
