@@ -521,6 +521,7 @@ CAREFUL = False
 # the shank and wedges part-way up when the pads open: M16 washer on the M16 bolt, 5 of 32 starts.
 TAMP_PLAY = float(os.environ.get("RC_TAMP_PLAY", "0.0015"))
 TAMP_STEPS = int(os.environ.get("RC_TAMP_STEPS", "10"))
+TAMP_ABOVE = float(os.environ.get("RC_TAMP_ABOVE", "0.0005"))      # the pads' lowest corner against where the washer's top belongs
 CAREFUL_SHORT = {"bolt on its head": 0.016, "bolt leaning": 0.009}      # held back within this of the grasp: close there
 CAREFUL_SHORT_SMALL = 0.004                                             # a leaning M16 (its shank already sits far out along the pads)
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
@@ -1965,7 +1966,7 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
         q_dn = None
         if q_up is not None:
             T_dn = kin.palm(q_up).copy()
-            T_dn[2, 3] += seat["top_z"] + part["thickness"] + 0.0005 - pads_lowest(T_dn, shut)
+            T_dn[2, 3] += seat["top_z"] + part["thickness"] + TAMP_ABOVE - pads_lowest(T_dn, shut)
             q_dn, found = kin.ik(T_dn, q_up)
             q_dn = q_dn if found else None
         if q_dn is not None and kin.safety_margin(q_dn)[0] > 0.02:
@@ -2338,10 +2339,22 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
         def relook(obs, name=name, part=part, seat=seat, job=job):
             better = world.refine(name, part, seat, obs)
             return None if better is None else plan_grasp(better, seat, job.get("pose") or "", world.fixture())
+    if (hasattr(world, "refine_washer_size") and seat["kind"] == "on_bolt"
+            and part["shape"] == "washer" and 0.0 < part["hole"] < seat["diameter"]):
+        # a washer read smaller than the shank it is to go over: its size is measured again before the pads close
+        def relook(obs):
+            verified = world.refine_washer_size(part, obs, TABLE, seat["diameter"])
+            if verified is None:
+                return None
+            grasp = plan_grasp(verified, seat, job.get("pose") or "", fixture)
+            grasp.verified_washer = verified
+            return grasp
     look = None
     if relook is not None and part["shape"] == "nut" and abs(part["T"][2, 2]) < 0.5:
         look = camera_over(part["T"][:3, 3])              # a nut on edge is looked at from straight above first
     status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job))
+    if not status and hasattr(g, "verified_washer"):
+        part = g.verified_washer
     if (CAREFUL and status and "could not get to the part" in status and g.kind == "bolt on its head" and not job.get("faced")):
         job["faced"] = True
         other = faced_grasp(part, seat, job.get("pose") or "", fixture, kin.HOME_Q)

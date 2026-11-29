@@ -73,7 +73,7 @@ CAREFUL_TASKS = {t for t in os.environ.get("RC_CAREFUL_TASKS", "2").split(",") i
 ALT_TASKS = {t for t in os.environ.get("RC_ALT_TASKS", "bolt_and_nut_to_fixture,1").split(",") if t}
 # The tasks read by the first perception with bolt and nut poses refined against the parts' meshes (policy/mesh),
 # played by the first controller.
-MESH_TASKS = {t for t in os.environ.get("RC_MESH_TASKS", "").split(",") if t} - ALT_TASKS
+MESH_TASKS = {t for t in os.environ.get("RC_MESH_TASKS", "4").split(",") if t} - ALT_TASKS
 
 
 class World:
@@ -184,6 +184,24 @@ class World:
             own = float(seat.get("across_flats") or 0.0) - float(part.get("across_flats") or 0.0) < 0.008
             return flat and own and part.get("catalogue") in ("nut_m30", "nut_m36")
         return flat
+
+    def refine_washer_size(self, part, obs, table_z, shank):
+        """A washer that looks too small for the bolt it is to go over, measured again on the table before the pads
+        close: its description with the measured size and centre, or None."""
+        raw = obs.get("raw")
+        if raw is None:
+            return None
+        try:
+            from .see.official_washer_size import observe_washer_size
+            fit = observe_washer_size(raw["images"]["wrist"], raw["proprio"], part["T"][:2, 3], table_z)
+        except Exception as exc:
+            print(f"[rc] washer size look unavailable ({type(exc).__name__}: {exc})", flush=True)
+            return None
+        if fit is None or fit["hole"] <= shank:
+            return None
+        T = part["T"].copy()
+        T[:3, 3] = fit.pop("centre")
+        return {**part, **fit, "T": T}
 
     def refine(self, name, part, seat, obs):
         raw = obs.get("raw")
