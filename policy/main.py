@@ -197,6 +197,7 @@ MESH_TASKS = {t for t in os.environ.get("RC_MESH_TASKS", "").split(",") if t} - 
 # Every other task is read by the second perception too (its detector and mesh fits hold up better when the side
 # cameras are moved) and played by the first controller. RC_YOLO_ALL=0 gives the routing above alone.
 YOLO_ALL = os.environ.get("RC_YOLO_ALL", "1") == "1"
+YOLO_SKIP_TASKS = {t for t in os.environ.get("RC_YOLO_SKIP_TASKS", "").split(",") if t}   # keep the routing above
 
 
 class World:
@@ -497,7 +498,7 @@ class RCPolicy(Policy):
         wanted = "alt" if self.task in ALT_TASKS else ("mesh" if self.task in MESH_TASKS else "see")
         if wanted == "alt" and self.task in ALT_MAIN_CTL_TASKS:
             wanted = "altsee"
-        if YOLO_ALL and wanted != "alt":
+        if YOLO_ALL and wanted != "alt" and self.task not in YOLO_SKIP_TASKS:
             wanted = "altsee"
         self._use(wanted if wanted in self.stacks else "see")
         self.arm = self.motion.Arm()
