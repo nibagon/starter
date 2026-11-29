@@ -489,7 +489,7 @@ class RCPolicy(Policy):
             self._use("see")
             self.arm = self.motion.Arm()
             packet = self.vision.observe(obs)
-        self.relit = ""
+        self.relit, self.around_way = "", ""
         # the fixture does not move in a repetition: the first fit that is not flagged poor is kept for every later
         # reading whose own fit is (see _same_fixture)
         self.fixture_first = None
@@ -596,7 +596,7 @@ class RCPolicy(Policy):
                         packet = {**packet, **self.fixture_first}
                     packet["survey"] = False
                     packet.pop("survey_poses", None)
-                    self.relit = way                          # (the later looks of this repetition read the same way)
+                    self.around_way = way                     # (the caller makes it the repetition's way when it adopts the reading)
                     log(f"second attempt -> a job from the look with the shoulder turned {off:+.2f} rad"
                         + (f", pictures changed ({way})" if way else "") + f", at step {self.world.step_index}; "
                         f"time used in act {self.spent:.1f} s")
@@ -643,6 +643,7 @@ class RCPolicy(Policy):
             placed = self.record.get("placed") or {}
             if around is not None and look == 0:              # the reading from the turned shoulder that gave a job
                 packet, t0 = around, time.perf_counter()
+                self.relit = getattr(self, "around_way", self.relit)   # (the later looks of this repetition read the same way)
             else:
                 seen = yield from skills.home_look(arm, before.fixture(), [s_ for spheres_ in placed.values() for s_ in spheres_])
                 if seen is None:
@@ -677,6 +678,7 @@ class RCPolicy(Policy):
                     break
                 t0 = time.perf_counter()
                 jobs, world = self._plan(found, t0)
+                self.relit = getattr(self, "around_way", self.relit)
                 world.no_look = first_world.no_look
                 self.record = {"instruction": first_record.get("instruction"), "tried": tried}
                 if not skills.tray_bolt_jobs(world, jobs):
@@ -727,6 +729,7 @@ class RCPolicy(Policy):
                                 f"that one is taken, at step {other_world.step_index}")
                             other_world.no_look = world.no_look
                             jobs, world, elsewhere = other_jobs, other_world, True
+                            self.relit = getattr(self, "around_way", self.relit)
                         else:                                 # it agrees (or says nothing): the start pose's reading stands
                             self.world = world
                 if not elsewhere:                             # another way
