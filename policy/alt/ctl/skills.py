@@ -1649,6 +1649,7 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
         if NUT_MID_Y and part["shape"] == "nut" and seat["kind"] == "hex_pocket":
             T_release[:2, 3] -= NUT_MID_Y * T_release[:2, 1]     # where the nut really sits between the pads
         if ((BOLT_MID_Y or BOLT_BACK) and part["shape"] == "bolt" and seat["kind"] == "hole_vertical" and mode != "hang"
+                and not _tip_release(g, part, seat)   # (let go with the tip already in the hole: the chamfer centres it; 192 seeds 90.5 without the shift, 90.0 with it)
                 and not seat.get("washer", 0.0) and abs(float(T_release[2, 2])) < 0.3):   # (the bare-hole carry with the hand lying beside it: what was measured)
             T_release[:2, 3] -= BOLT_MID_Y * T_release[:2, 1]    # where the shank really sits between the pads
             along = T_release[:2, 2] / max(1e-9, float(np.linalg.norm(T_release[:2, 2])))
