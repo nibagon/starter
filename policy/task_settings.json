@@ -8,8 +8,7 @@
   "WASHER_SETTLE": true
  },
  "4": {
-  "NUT_MID_Y": 0.0,
-  "THROUGH_CENTRE": true
+  "NUT_MID_Y": 0.0
  },
  "bolt_to_tray": {
   "PICK_LINE": 0.018,
