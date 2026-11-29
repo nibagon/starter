@@ -2450,7 +2450,50 @@ def _pass(arm, world, jobs, placed, log, hand):
 # let go where it lies, taken to be the other way round (its pose turned half a turn about the vertical) and the job
 # is planned again, once. Off unless set (RC_TIP_CHECK=1 or the module attribute; read when used).
 TIP_CHECK = os.environ.get("RC_TIP_CHECK", "0") == "1"
+# EMPTY_CHECK: after the pads have closed on a bolt, is it between them? At the usual grip the reading cannot tell
+# (the pads are asked for 4 mm less than the shank and reach that reading on it: 0.296 on the M30, 0.293 with
+# nothing there). So they are asked to close EMPTY_SQUEEZE further: on a shank they come to rest within two or three
+# steps, always at the same reading (M16 0.145, M24 0.214-0.215, M30 0.255-0.256 in 198 grasps of every kind);
+# with nothing between them they go on to what was asked or to EMPTY_FLOOR, the reading of pads that have closed on
+# nothing (0.073-0.075). Held = the reading has come to rest more than EMPTY_ABOVE above both. Not held: the job
+# fails at once with "nothing between the pads" (it used to carry the empty hand to the tray and say "done").
+# About 3 steps a grasp, so: EMPTY_CHECK (every job) is off unless set (RC_EMPTY_CHECK=1), and EMPTY_SECOND (the
+# jobs a second attempt starts, where a part that is not there is the common case) is on.
+EMPTY_CHECK = os.environ.get("RC_EMPTY_CHECK", "0") == "1"
+EMPTY_SECOND = os.environ.get("RC_EMPTY_SECOND", "1") == "1"
+EMPTY_SQUEEZE = float(os.environ.get("RC_EMPTY_SQUEEZE", "0.020"))
+EMPTY_STEPS = int(os.environ.get("RC_EMPTY_STEPS", "8"))
+EMPTY_ABOVE = float(os.environ.get("RC_EMPTY_ABOVE", "0.035"))
+EMPTY_FLOOR = float(os.environ.get("RC_EMPTY_FLOOR", "0.075"))
+# ... and the same squeeze tells a head from a shank: where the pads rest on a shank of each size (198 grasps: the
+# same reading to 0.001 whatever the kind of grasp), and how far above that is "this end is its head" (the M16's
+# head: 0.218 against 0.145). Only for a by-the-tip grasp, once per job (see TIP_CHECK, which reads the usual grip
+# and cannot see it on the short M16).
+EMPTY_SHANK = {0.016: 0.145, 0.024: 0.215, 0.030: 0.255}
+EMPTY_HEAD = float(os.environ.get("RC_EMPTY_HEAD", "0.035"))
 TIP_CHECK_WIDER = float(os.environ.get("RC_TIP_CHECK_WIDER", "0.02"))
+
+
+def holds_something(arm, g, log, step):
+    """The pads have closed for the grasp g: whether a part is between them (see EMPTY_CHECK)."""
+    tight = kin.command_for_gap(max(0.0, g.width - 0.004 - EMPTY_SQUEEZE))
+    if g.closed - tight < 2.0 * EMPTY_ABOVE:                  # (no room to ask for more: taken as held)
+        return True
+    reading, last, rest = None, None, False
+    low = max(tight, EMPTY_FLOOR) + EMPTY_ABOVE               # pads that go below this have nothing between them
+    for _ in range(EMPTY_STEPS):
+        obs = yield arm.hold(), tight
+        reading = float(obs["gripper"])
+        rest = last is not None and abs(reading - last) < 0.002
+        if rest or reading < low:
+            break
+        last = reading
+    held = rest and reading > low
+    g.squeezed = reading if held else None                    # (where the pads rest on what they hold)
+    log(f"{g.kind}: squeeze -> asked to close {EMPTY_SQUEEZE * 1000:.0f} mm further the pads read {reading:.3f}"
+        f"{' and rest' if rest else ' and go on'} (usual grip {g.closed:.3f}, asked {tight:.3f}): "
+        f"{'a part is between them' if held else 'NOTHING between the pads'}, at step {step()}")
+    return held
 
 
 def _one_job(arm, world, job, placed, log, hand, last=False):
@@ -2537,6 +2580,28 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job))
     if not status and hasattr(g, "verified_washer"):
         part = g.verified_washer
+    if (EMPTY_CHECK or (EMPTY_SECOND and job.get("second"))) and not status and part["shape"] == "bolt":
+        if not (yield from holds_something(arm, g, log, world.step)):
+            for _ in range(4):
+                yield arm.hold(), g.open
+            status = "failed: nothing between the pads"
+        else:
+            shank = min(EMPTY_SHANK.items(), key=lambda kv: abs(kv[0] - float(part["diameter"])))
+            if (g.kind == "bolt lying, by the tip" and not job.get("turned_round") and hasattr(world, "set_pose")
+                    and abs(shank[0] - float(part["diameter"])) < 0.002 and getattr(g, "squeezed", None) is not None
+                    and g.squeezed > shank[1] + EMPTY_HEAD):
+                job["turned_round"] = True
+                log(f"{name}: squeeze -> the pads rest at {g.squeezed:.3f}, on its shank they rest at {shank[1]:.3f}: this end is its head; "
+                    f"let go and taken the other way round, at step {world.step()}")
+                for _ in range(8):                            # let go where it lies
+                    yield arm.hold(), g.open
+                up = raised(arm.target, 0.08)
+                if up is not None:
+                    yield from move(arm, up, g.open, tol=0.03, max_steps=40)
+                T = np.array(part["T"], float)
+                T[:3, :3] = _rot_z(math.pi) @ T[:3, :3]       # end for end, about the vertical through its middle
+                world.set_pose(name, T)
+                return "lay it down first"
     if (TIP_CHECK and not status and g.kind == "bolt lying, by the tip" and not job.get("turned_round")
             and getattr(g, "reading", None) is not None and g.reading > g.held + TIP_CHECK_WIDER and hasattr(world, "set_pose")):
         job["turned_round"] = True
@@ -2934,7 +2999,7 @@ def second_attempt(arm, world, record, log=print):
                 return "second attempt -> ended: the tray could not be cleared", in_tray, True
             placed.pop(out, None)
             in_tray = None
-        job = {"part": name, "seat": "tray", "on": "", "pose": "standing"}
+        job = {"part": name, "seat": "tray", "on": "", "pose": "standing", "second": True}
         yield from _pass(arm, world, [job], placed, log, hand)
         if (job.get("ended") or [""])[-1] == "done":
             in_tray = job

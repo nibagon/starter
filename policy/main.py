@@ -736,6 +736,8 @@ class RCPolicy(Policy):
                     yield from skills.another_way(arm, world, jobs, log)
             last_at = self._wanted_at(world, jobs)
             done_before += 1
+            for j in jobs:                                    # (a job of the second attempt: its grasp is checked for a part)
+                j["second"] = True
             yield from skills.run_jobs(arm, world, jobs, log=log, record=self.record)
             for _ in range(2):
                 yield arm.hold(), 1.0
