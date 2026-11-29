@@ -101,7 +101,7 @@ TASK_SETTINGS = _task_settings()
 ALT_TASKS = {t for t in os.environ.get("RC_ALT_TASKS", "bolt_and_nut_to_fixture,1").split(",") if t}
 # Of the tasks read by the second perception, those played by the FIRST controller all the same (its routines and
 # its per-task settings; the second perception still gives the packet and the looks).
-ALT_MAIN_CTL_TASKS = {t for t in os.environ.get("RC_ALT_MAIN_CTL_TASKS", "bolt_and_nut_to_fixture,1").split(",") if t}
+ALT_MAIN_CTL_TASKS = {t for t in os.environ.get("RC_ALT_MAIN_CTL_TASKS", "").split(",") if t}
 # The tasks read by the first perception with bolt and nut poses refined against the parts' meshes (policy/mesh),
 # played by the first controller.
 MESH_TASKS = {t for t in os.environ.get("RC_MESH_TASKS", "").split(",") if t} - ALT_TASKS

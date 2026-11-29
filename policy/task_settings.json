@@ -1,12 +1,6 @@
 {
- "1": {
-  "ACC": true
- },
  "4": {
-  "ACC": true
- },
- "bolt_and_nut_to_fixture": {
-  "ACC": true
+  "NUT_MID_Y": 0.0
  },
  "bolt_to_tray": {
   "PICK_LINE": 0.018,
