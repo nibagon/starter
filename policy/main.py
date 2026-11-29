@@ -57,6 +57,10 @@ SURVEY_J1 = float(os.environ.get("RC_SURVEY_J1", "0.24"))       # rad on the sho
 # in any pose, so standing costs a little time where it was not asked for and saves the repetition where it was.
 STAND_UNSURE = os.environ.get("RC_STAND_UNSURE", "1") == "1"
 STAND_ALWAYS = os.environ.get("RC_STAND_ALWAYS", "0") == "1"     # every bolt for the tray, whatever was read (off)
+# The tasks read by the second perception (policy/alt: pixel classifier, a detector's size votes and fits to the
+# parts' meshes). Judged with the same controller it seated the bolt and the nut of these tasks more exactly; the
+# first perception (policy/see) reads every other task, and every task when the second is not there or fails.
+ALT_TASKS = {t for t in os.environ.get("RC_ALT_TASKS", "bolt_and_nut_to_fixture,1").split(",") if t}
 
 
 class World:
@@ -239,14 +243,46 @@ class RCPolicy(Policy):
         self.skill = None
         self.last_grip = 1.0
         print(f"[rc] loaded: perception weights from {weights_dir() / 'part_masks_v1'}", flush=True)
+        self.stacks = {"see": (self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look)}
+        self.reads = "see"
+        if ALT_TASKS and (HERE / "alt").is_dir():
+            try:
+                self.stacks["alt"] = self._load_alt()
+                print(f"[rc] loaded: the second perception, for tasks {sorted(ALT_TASKS)}", flush=True)
+            except Exception as exc:  # it is an extra: without it the first perception reads every task
+                print(f"[rc] second perception unavailable: {type(exc).__name__}: {exc}", flush=True)
+
+    def _load_alt(self):
+        from .alt.see.official_edge_nut import observe_edge_nut
+        from .alt.see.official_nut_yaw import observe_flat_nut
+        from .alt.see.official_perception import ControllerWorld, OfficialPerception
+        from .alt.see.official_seat import observe_seat
+
+        vision = OfficialPerception(HERE / "alt" / "assets", weights_dir() / "part_masks_v1")
+        if getattr(vision, "hints", None) is None:
+            raise RuntimeError("its detector is not in the model snapshot")
+        return vision, ControllerWorld, observe_flat_nut, observe_seat, observe_edge_nut
+
+    def _use(self, name):
+        self.reads = name
+        self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look = self.stacks[name]
 
     # ------------------------------------------------------------------ one repetition
     def _start(self, obs: dict[str, Any]) -> None:
         t0 = time.perf_counter()
         self.arm = self.motion.Arm()
         self.skill, self.status, self.last_grip = None, "", 1.0
-        packet = self.vision.observe(obs)
-        print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}", flush=True)
+        self._use("alt" if "alt" in self.stacks and str(obs.get("task_id")) in ALT_TASKS else "see")
+        try:
+            packet = self.vision.observe(obs)
+        except Exception as exc:
+            if self.reads != "alt":
+                raise
+            print(f"[rc] second perception failed ({type(exc).__name__}: {exc}); the first reads this repetition", flush=True)
+            self._use("see")
+            packet = self.vision.observe(obs)
+        print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}"
+              + (" (second perception)" if self.reads == "alt" else ""), flush=True)
         survey = getattr(self.vision, "locate_surveyed", None)
         offsets = packet.get("survey_poses") or ([SURVEY_J1] if packet.get("survey") else [])
         if SURVEY and survey is not None and offsets:
