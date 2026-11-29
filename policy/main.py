@@ -73,9 +73,11 @@ CAREFUL_TASKS = {t for t in os.environ.get("RC_CAREFUL_TASKS", "2").split(",") i
 # seen is stood there. A repetition that completes never gets there. None by default.
 SECOND_TASKS = {t for t in os.environ.get("RC_SECOND_TASKS", "2").split(",") if t}
 SECOND_AFTER = 10
+SECOND_LOOKS = int(os.environ.get("RC_SECOND_LOOKS", "3"))     # fresh looks from the start pose in a second attempt
 ACT_BUDGET = float(os.environ.get("RC_ACT_BUDGET", "60"))      # seconds inside act() a repetition may use
 LOOK_RESERVE = 15.0                                            # no new look when less than this would be left
 TEST_WRONG_BOLT = os.environ.get("RC_TEST_WRONG_BOLT", "0") == "1"   # TEST ONLY: the first job takes the other bolt
+TEST_LAY = os.environ.get("RC_TEST_LAY", "0") == "1"                 # TEST ONLY: the first job lays its bolt in the tray instead of standing it
 
 
 def _task_settings():
@@ -396,6 +398,7 @@ class RCPolicy(Policy):
         self.task = str(obs.get("task_id"))
         self.record, self.ended_at, self.second = {"instruction": obs.get("instruction")}, 0, "not yet"
         self.world = None                                     # (never the last repetition's world in a second attempt)
+        self.fresh = False
         self.stacks["see"][0].check_crowded_bolts = self.task in CAREFUL_TASKS   # bolts close together: read again
         wanted = "alt" if self.task in ALT_TASKS else ("mesh" if self.task in MESH_TASKS else "see")
         if wanted == "alt" and self.task in ALT_MAIN_CTL_TASKS:
@@ -434,6 +437,91 @@ class RCPolicy(Policy):
             return self.skills.run_jobs(arm, world, jobs, log=log, record=self.record)
         return self.skills.run_jobs(arm, world, jobs, log=log)
 
+    def _again(self):
+        """The second attempt. A fresh look from the start pose first (the routine's own last look has left the arm
+        there), and what it shows is acted on: a bolt in the tray that is not the one wanted comes out, the one
+        wanted is stood there; when the look reads the goal as met, or gives nothing to go by, the next bolt that
+        has not had its turn is stood in the tray instead. Then again, while the repetition still runs and there
+        are looks, steps and time for it."""
+        log = lambda m: print(f"[rc] {m}", flush=True)
+        skills, arm = self.skills, self.arm
+        first_jobs = list(self.record.get("jobs") or [])
+        if first_jobs and not skills.tray_bolt_jobs(self.world, first_jobs):
+            # (a washer over a standing bolt, a hole, a pocket: nothing a second attempt does has been tried there,
+            # and a fresh look reads no job from such a scene: _plan's "only bolt into the tray" would carry the
+            # washer's bolt away)
+            return "second attempt -> the jobs were not bolts for the tray: nothing is tried"
+        tried = self.record.setdefault("tried", set())        # the bolts (catalogue names) that have stood in the tray
+        first_world, first_record = self.world, self.record
+        in_tray = skills.believed_in_tray(first_record)
+        looked = pending = False
+        for look in range(SECOND_LOOKS):
+            if self.world.step_index > skills.SECOND_LAST_STEP or self.spent > ACT_BUDGET - LOOK_RESERVE:
+                log(f"second attempt -> no fresh look: step {self.world.step_index}, time used in act {self.spent:.1f} s")
+                break
+            before = self.world
+            placed = self.record.get("placed") or {}
+            seen = yield from skills.home_look(arm, before.fixture(), [s_ for spheres_ in placed.values() for s_ in spheres_])
+            if seen is None:
+                log("second attempt -> the start pose was not reached: no fresh look")
+                break
+            looked, pending = True, False
+            t0 = time.perf_counter()
+            packet = self.vision.observe(seen["raw"])
+            self.fresh = True
+            jobs, world = self._plan(packet, t0)              # (the new world is self.world from here on)
+            world.no_look = before.no_look
+            self.record = {"instruction": first_record.get("instruction"), "tried": tried}
+            where = [(p_["id"], p_["catalogue"], [round(float(v), 3) for v in np.array(world.part(p_["id"])["T"])[:3, 3]],
+                      round(float(np.array(world.part(p_["id"])["T"])[2, 0 if str(p_["catalogue"]).startswith("bolt") else 2]), 2))
+                     for p_ in packet.get("parts", [])]
+            log(f"second attempt -> fresh look {look + 1} at step {world.step_index}: saw {where}; "
+                f"jobs {[(j['part'], j['seat'] or 'on ' + j['on'], j['pose']) for j in jobs]}; time used in act {self.spent:.1f} s")
+            if not skills.tray_bolt_jobs(world, jobs):
+                if look == 0:                                 # nothing to go by: what the first look knew
+                    self.world, self.record = first_world, first_record
+                    text, in_tray, swapped = yield from skills.second_attempt(arm, first_world, first_record, log)
+                    log(text)
+                    if swapped:
+                        continue
+                elif jobs:
+                    log("second attempt -> the fresh look gives jobs other than a bolt for the tray: nothing tried")
+                break
+            stood_at = skills.believed_xy(before, in_tray)    # where the last job is believed to have stood its bolt
+            stood_as = None if in_tray is None else str(before.part(in_tray["part"]).get("catalogue"))
+            out, clear_ = yield from skills.unwanted_out(arm, before, in_tray, world, jobs, log)
+            if not clear_:                                    # a bolt that is not wanted in the tray is in it still: nothing more goes in
+                break
+            if all(skills.stands_already(world, j, stood_at) for j in jobs):
+                # the fresh look reads the goal as met: standing the same bolt once more changes nothing
+                log(f"second attempt -> {jobs[0]['part']} is seen standing in the tray already")
+                if out:                                       # ... and what was in the tray with it is out: that may have been it
+                    for _ in range(skills.SECOND_WAIT):
+                        yield arm.hold(), 1.0
+                # as after a job that ended well: the next bolt that has not had its turn, if there is one
+                met = dict(jobs[0], ended=["done"], pose="standing", tried_as=stood_as,
+                           stands_at=[float(v) for v in np.array(world.part(jobs[0]["part"])["T"])[:2, 3]])
+                self.record.update(jobs=[met], placed={})
+                text, in_tray, swapped = yield from skills.second_attempt(arm, world, self.record, log)
+                log(text)
+                if not swapped:
+                    break
+                continue
+            jobs = yield from skills.lying_first(arm, world, jobs, log)
+            if not jobs:
+                break
+            yield from skills.run_jobs(arm, world, jobs, log=log, record=self.record)
+            for _ in range(2):
+                yield arm.hold(), 1.0
+            in_tray = skills.believed_in_tray(self.record)    # (the next look says what is really there)
+            if in_tray is not None:
+                tried.add(str(world.part(in_tray["part"]).get("catalogue")))
+            pending = True
+        if pending or not looked:                             # no (further) look could be had: from what is believed
+            text, in_tray, swapped = yield from skills.second_attempt(arm, self.world, self.record, log)
+            log(text)
+        return "the second attempt is over"
+
     def _second(self, obs):
         """The routine has ended (or there was none): hold still, and when the repetition is still running
         SECOND_AFTER steps later, begin the second attempt. Returns the action for this step."""
@@ -446,7 +534,7 @@ class RCPolicy(Policy):
         self.world.step_index = step
         self.world.no_look = lambda: self.spent > ACT_BUDGET - LOOK_RESERVE
         print(f"[rc] second attempt -> the repetition still runs at step {step}; time used in act {self.spent:.1f} s", flush=True)
-        self.skill = self.skills.second_attempt(self.arm, self.world, self.record, log=lambda m: print(f"[rc] {m}", flush=True))
+        self.skill = self._again()
         try:
             self.action = next(self.skill)
         except StopIteration as stop:
@@ -503,7 +591,7 @@ class RCPolicy(Policy):
             if len(bolts) == 1:
                 jobs = [{"part": bolts[0], "seat": "tray", "on": "", "pose": "standing", "soft_pose": True}]
                 print(f"[rc] no job could be read; {bolts[0]}, the only bolt, will be stood on its head in the tray", flush=True)
-        if TEST_WRONG_BOLT and len(jobs) == 1 and jobs[0]["seat"] == "tray" and shapes.get(jobs[0]["part"], "").startswith("bolt"):
+        if TEST_WRONG_BOLT and not getattr(self, "fresh", False) and len(jobs) == 1 and jobs[0]["seat"] == "tray" and shapes.get(jobs[0]["part"], "").startswith("bolt"):
             wrong = [name for name, kind in shapes.items() if kind.startswith("bolt") and name != jobs[0]["part"]]
             if wrong:                                         # TEST ONLY: as if the instruction had been read wrongly
                 print(f"[rc] TEST: the first job takes {wrong[0]} instead of {jobs[0]['part']}", flush=True)
@@ -518,6 +606,12 @@ class RCPolicy(Policy):
                     and (STAND_ALWAYS or careful or (STAND_UNSURE and unsure and len(tray_bolts) == 1))):
                 job["pose"], job["soft_pose"] = "standing", True  # a precaution: laid down instead if it cannot be stood
                 print(f"[rc] {job['part']}: the wanted pose in the tray is not certain; it will be stood on its head", flush=True)
+        if TEST_LAY and not getattr(self, "fresh", False):
+            for job in jobs:
+                if job["seat"] == "tray" and job["pose"]:
+                    print(f"[rc] TEST: {job['part']} will be laid in the tray, not stood", flush=True)
+                    job["pose"] = ""
+                    job.pop("soft_pose", None)
         print(f"[rc] saw {[(p['id'], p['catalogue']) for p in packet.get('parts', [])]}; "
               f"jobs {[(j['part'], j['seat'] or 'on ' + j['on'], j['pose']) for j in jobs]}; "
               f"unresolved {packet.get('unresolved')}; perception {time.perf_counter() - t0:.2f} s", flush=True)
