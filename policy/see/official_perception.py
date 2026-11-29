@@ -33,6 +33,9 @@ from .official_parts import Catalogue, component_lists, estimate_parts, nut_alte
 CAMERAS=("wrist","left","right")
 
 
+HOME_Q=np.array([-2.932028,-1.278959,-2.076159,-1.365526,1.570474,.615173307])
+
+
 def decode(value):
     if isinstance(value,np.ndarray):
         image=value
@@ -73,6 +76,13 @@ class OfficialPerception:
         setup=json.loads((weights/"goal_camera.json").read_text())
         self.goal_camera=Camera.with_fovy(np.array(setup["T_base_optical"]),setup["fovy_deg"])
         self.hints=yolo_hints.load(weights.parent)
+        # learned segmentation (learned_seg/<name>.onnx in the weights); RC_SEG=0 falls back to the pixel classifier
+        seg_name=os.environ.get("RC_SEG","L1_cnx_ck4")
+        seg_paths=[weights.parent/"learned_seg"/f"{n}.onnx" for n in seg_name.split("+")] if seg_name not in ("","0") else []
+        self.dense=None
+        if seg_paths and all(p.is_file() for p in seg_paths):
+            from .learned_seg import LearnedSeg
+            self.dense=LearnedSeg(seg_paths)
         self.mesh_nuts=mesh_nut.MeshNuts(assets)
         self._masks=None
         from .. import planner as planner_stage
@@ -154,8 +164,17 @@ class OfficialPerception:
             if os.environ.get("RC_WB","1")!="1":return image
             f=image.astype(np.float32);m=f.reshape(-1,3).mean(0)
             return np.clip(f*(m.mean()/np.maximum(m,1.)),0,255).astype(np.uint8)
-        masks=[self.masks.predict(balanced(image),work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
-        goal_masks=[self.masks.predict(balanced(image),work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
+        if self.dense is not None:
+            # learned live+goal segmentation; the wrist goal is only a usable reference with the arm at its start pose
+            q=np.asarray(obs.get("proprio",{}).get("joint_pos",[]))
+            aligned=q.shape==(6,) and np.max(np.abs(q-HOME_Q))<.025
+            masks=[self.dense.paired(im,ref if i or aligned else im,work_roi(cam,self.fixture))
+                   for i,(im,ref,cam) in enumerate(zip(live,goal,cameras))]
+            goal_masks=[self.dense.paired(im,ref if i or aligned else im,work_roi(cam,self.fixture))
+                        for i,(im,ref,cam) in enumerate(zip(goal,live,goal_cameras))]
+        else:
+            masks=[self.masks.predict(balanced(image),work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
+            goal_masks=[self.masks.predict(balanced(image),work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
         if self.hints is not None:
             t0=perf_counter()
             detections=self.hints.detect(live)
