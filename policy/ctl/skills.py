@@ -249,11 +249,17 @@ def plan_grasp(part, seat, pose="", fixture=None):
                 ends = max(TABLE + low, bottom + part["thickness"] - 0.005)
         p = np.array([c[0], c[1], ends + kin.PAD_HALF_LEN])
         g = Grasp(-UP, opening, p, width, T, kind=f"{shape} flat", table_clear=low)
-        if (WASHER_SETTLE and WASHER_SETTLE_GRIP > 0.0 and shape == "washer" and seat.get("kind") == "on_bolt"
-                and WASHER_SETTLE_MIN <= 0.5 * (float(part.get("hole") or 0.0) - float(seat.get("diameter") or 0.0)) <= WASHER_SETTLE_PLAY):
+        if WASHER_SETTLE and shape == "washer" and seat.get("kind") == "on_bolt":
             # (asked to close 4 mm less than its rim, the pads flip the washer askew between them: it is carried
             # 10-14 deg tilted and 7 mm high in the pads. Asked for a little less than the rim only, it stays flat)
-            g.closed = kin.command_for_gap(max(0.0, width - WASHER_SETTLE_GRIP))
+            play_ = 0.5 * (float(part.get("hole") or 0.0) - float(seat.get("diameter") or 0.0))
+            less = 0.0
+            if WASHER_SETTLE_MIN <= play_ <= WASHER_SETTLE_PLAY:
+                less = WASHER_SETTLE_GRIP
+            elif 0.0 < play_ <= WASHER_SETTLE_TIGHT:
+                less = WASHER_SETTLE_GRIP_TIGHT
+            if less > 0.0:
+                g.closed = kin.command_for_gap(max(0.0, width - less))
         g.pads_above_bottom = ends - bottom
         return g
     if shape == "nut":                                 # standing on a side flat: across a pair of slanted flats, hand tilted
@@ -2199,6 +2205,8 @@ WASHER_SETTLE_FAST = int(os.environ.get("RC_WASHER_SETTLE_FAST", "3"))          
 WASHER_SETTLE_SLOW = int(os.environ.get("RC_WASHER_SETTLE_SLOW", "5"))          # then this many at a quarter speed, onto it
 WASHER_SETTLE_HOLD = int(os.environ.get("RC_WASHER_SETTLE_HOLD", "4"))          # steps held down
 WASHER_SETTLE_GRIP = float(os.environ.get("RC_WASHER_SETTLE_GRIP", "0.001"))    # the pads close on its rim less this (0: the usual 4 mm)
+WASHER_SETTLE_TIGHT = float(os.environ.get("RC_WASHER_SETTLE_TIGHT", "0.0012"))        # a tight pair: at most this much play a side (M16 on M16: 0.5 mm)
+WASHER_SETTLE_GRIP_TIGHT = float(os.environ.get("RC_WASHER_SETTLE_GRIP_TIGHT", "0.002"))  # ... for which the pads close on the rim less this (0: the usual 4 mm)
 WASHER_SETTLE_PRESS = os.environ.get("RC_WASHER_SETTLE_PRESS", "0") == "1"      # also the press straight after letting go (off: carried flat it lands flat, and the press shoves it 1-2 mm sideways)
 
 
