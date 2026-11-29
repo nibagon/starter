@@ -326,7 +326,8 @@ def choose_grasp(part, seat, pose, fixture, others, q_ref, turned=False):
             if room is not None and room > best[0] + (0.0 if turned else 0.002):
                 best = (room, g, described)
         return best[1], best[2]
-    if g0.kind == "bolt on its head" and fixture is not None and HEAD_NEAR > 0.0:
+    head_near = max(HEAD_NEAR, CAREFUL_HEAD_NEAR if CAREFUL else 0.0)
+    if g0.kind == "bolt on its head" and fixture is not None and head_near > 0.0:
         # over the tip of a standing bolt the fingers open along the base's y unless told otherwise. Close to the
         # block that can bring a finger down on the block's top edge: there they open along the block's nearest face.
         x, y, yaw = fixture
@@ -337,7 +338,7 @@ def choose_grasp(part, seat, pose, fixture, others, q_ref, turned=False):
         nearest = np.clip(local, lo, hi)
         away = local - nearest
         gap = float(np.linalg.norm(away))
-        if 1e-6 < gap < HEAD_NEAR and float(clear.BLOCK[1][2]) > float(part["length"]) * 0.5:
+        if 1e-6 < gap < head_near and float(clear.BLOCK[1][2]) > float(part["length"]) * 0.5:
             n_local = away / gap
             along = np.array([-n_local[1], n_local[0]])                       # along the face, fixture frame
             opening = np.array([c_ * along[0] - s_ * along[1], s_ * along[0] + c_ * along[1], 0.0])
@@ -523,6 +524,10 @@ TAMP_PLAY = float(os.environ.get("RC_TAMP_PLAY", "0.0015"))
 TAMP_STEPS = int(os.environ.get("RC_TAMP_STEPS", "10"))
 TAMP_ABOVE = float(os.environ.get("RC_TAMP_ABOVE", "0.0005"))      # the pads' lowest corner against where the washer's top belongs
 CAREFUL_SHORT = {"bolt on its head": 0.016, "bolt leaning": 0.009}      # held back within this of the grasp: close there
+# in those tasks a bolt standing nearer the block than this is taken with the fingers along the block's face from
+# the start (5-8 cm from the face the usual opening brought a finger down on the block in half the starts: 0 points;
+# along the face 13 of 13)
+CAREFUL_HEAD_NEAR = 0.10
 CAREFUL_SHORT_SMALL = 0.004                                             # a leaning M16 (its shank already sits far out along the pads)
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
 LYING_ROLL_BELOW = float(os.environ.get("RC_LYING_ROLL_BELOW", "-0.004"))   # when the square grasp's modelled room at the block is below this
