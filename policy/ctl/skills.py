@@ -912,6 +912,12 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
     if q_pick is None:
         return "failed: the grasp is out of reach"
     way = route(arm.target, q_above, fixture, command=g.open, others=others)
+    if getattr(g, "nut_alt", False):
+        import sys
+        from policy.nut_fallback import clear_approach
+        if not clear_approach(sys.modules[__name__], arm, g, way, q_above, q_pick, fixture, others):
+            return "failed: the grasp is out of reach"
+        log(f"nut fallback: accepted {g.kind} at step {step()}")
     free = lambda a, b: path_clear(a, b, fixture, command=g.open, others=others) > 0.015
     if relook is None:
         # over a bolt that stands or leans the hand must really be there before it comes down: with the loose
@@ -2874,6 +2880,10 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     last_try = REACH_NEAR and (bool(job.get("reach_now")) or not (CAREFUL and REACH_TURN))
     status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job),
                              other_wrist=last_try)
+    if status == "failed: the grasp is out of reach" and part["shape"] == "nut" and not job.get("nut_alt"):
+        import sys
+        from policy.nut_fallback import retry
+        status, g, part = yield from retry(sys.modules[__name__], arm, g, part, seat, job, fixture, others, world, log, hand)
     if not status and hasattr(g, "verified_washer"):
         part = g.verified_washer
     if (EMPTY_CHECK or (EMPTY_SECOND and job.get("second"))) and not status and part["shape"] == "bolt":

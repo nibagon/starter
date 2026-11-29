@@ -636,6 +636,12 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
     if q_pick is None:
         return "failed: the grasp is out of reach"
     way = route(arm.target, q_above, fixture, command=g.open, others=others)
+    if getattr(g, "nut_alt", False):
+        import sys
+        from policy.nut_fallback import clear_approach
+        if not clear_approach(sys.modules[__name__], arm, g, way, q_above, q_pick, fixture, others):
+            return "failed: the grasp is out of reach"
+        log(f"nut fallback: accepted {g.kind} at step {step()}")
     free = lambda a, b: path_clear(a, b, fixture, command=g.open, others=others) > 0.015
     if relook is None:
         # over a bolt that stands or leans the hand must really be there before it comes down: with the loose
@@ -2076,6 +2082,10 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     if relook is not None and part["shape"] == "nut" and abs(part["T"][2, 2]) < 0.5:
         look = camera_over(part["T"][:3, 3])              # a nut on edge is looked at from straight above first
     status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job))
+    if status == "failed: the grasp is out of reach" and part["shape"] == "nut" and not job.get("nut_alt"):
+        import sys
+        from policy.nut_fallback import retry
+        status, g, part = yield from retry(sys.modules[__name__], arm, g, part, seat, job, fixture, others, world, log, hand)
     if status and g.kind == "bolt leaning" and "could not get to the part" in status and LEAN_TURN_RETRY:
         job["turned"] = not job.get("turned")                 # the other way the next time it is tried
     if (REACH_RESTAGE and status == "failed: the grasp is out of reach" and g.kind == "bolt lying" and seat["kind"] != "tray"
@@ -2162,5 +2172,4 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     if not last and seat["kind"] != "tray":      # back out the way we came before going for the next part
         yield from move(arm, g.q_retreat, g.open, tol=0.012)
     return status
-
 
