@@ -31,6 +31,13 @@ TABLE = kin.TABLE_Z
 BLOCK_TOP = TABLE + 0.115      # the fixture's raised block
 PAD_CLEAR = 0.003              # how far the pads' ends stay above the table when picking from it
 DEEP_FIRST = float(os.environ.get("RC_DEEP_FIRST", "0.3"))          # rad of extra travel accepted to let a bolt go 8 mm deeper in its hole
+NUT_MID_Y = float(os.environ.get("RC_ALT_NUT_MID_Y", "0.00069"))   # a held nut sits this far toward palm +y of the pads' middle (measured: +0.67 mm in 8 of 8 traces); 0: off
+# A bolt carried to a hole with the hand lying beside it (measured on 8 traced starts: at the moment of release it stands
+# +0.2 ... +0.9 mm toward palm +y of where the controller has it, mean 0.68: the pads' own middle; and +0.3 ... +2.75 mm
+# further along the approach, mean 1.4). Let go more than 2 mm off the hole axis (the bore's play) it ends leaning on
+# the wall. Both 0: off (today's release).
+BOLT_MID_Y = float(os.environ.get("RC_ALT_BOLT_MID_Y", "0.00069"))      # m toward palm +y the held bolt really sits (0.00069)
+BOLT_BACK = float(os.environ.get("RC_ALT_BOLT_BACK", "0.0014"))        # m the release is pulled back along the hand's approach (0.0014)
 RELEASE_ROOM = float(os.environ.get("RC_RELEASE_ROOM", "0.012"))   # the arm's own clearance asked for where a bolt is let go (0.005 lets it go deeper: fixes jams, breaks other cases; under test)
 SQUEEZE_HEAD = False           # close the pads once on a bolt's head after it has dropped into its hole (tried 28 Nov: no gain, 150-370 N)
 UP = np.array([0.0, 0.0, 1.0])
@@ -1638,6 +1645,14 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     if ok:
         T_release = kin.palm(q_rel)
         T_release[:2, 3] += shift
+        if NUT_MID_Y and part["shape"] == "nut" and seat["kind"] == "hex_pocket":
+            T_release[:2, 3] -= NUT_MID_Y * T_release[:2, 1]     # where the nut really sits between the pads
+        if ((BOLT_MID_Y or BOLT_BACK) and part["shape"] == "bolt" and seat["kind"] == "hole_vertical" and mode != "hang"
+                and not seat.get("washer", 0.0) and abs(float(T_release[2, 2])) < 0.3):   # (the bare-hole carry with the hand lying beside it: what was measured)
+            T_release[:2, 3] -= BOLT_MID_Y * T_release[:2, 1]    # where the shank really sits between the pads
+            along = T_release[:2, 2] / max(1e-9, float(np.linalg.norm(T_release[:2, 2])))
+            T_release[:2, 3] -= BOLT_BACK * along                # and along the pads: it sits further out than the first look says
+            log(f"bolt release moved {BOLT_MID_Y * 1000:.2f} mm against palm y and {BOLT_BACK * 1000:.2f} mm back along the approach")
         down = straight(arm.target, T_release) or [q_rel]       # into the tray too: a standing bolt goes down between walls and neighbours
         q_rel = down[-1]
         ok = yield from travel(arm, down, g.closed, tol=0.012, last_tol=0.006 if tray else 0.0008, settle=0.3 if tray else 0.03, chase=True)

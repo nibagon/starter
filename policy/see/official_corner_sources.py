@@ -5,12 +5,99 @@ import cv2
 import numpy as np
 
 from .official_bolt_pose import refine_standing_tip
-from .official_fixture import wrist
+from .official_fixture import Camera, wrist
 from .official_fixture_bolts import in_spawn
-from .official_occluded_source import fit
+from .official_occluded_source import features, fit
 from .official_parts import component_lists, pair_iou, plane_xy, shape, view_pixels
 from .official_perception import decode
 from .official_reinspection import HOME_Q
+
+
+# Forward kinematics of the published wrist camera at the fixed corner-look pose.
+# This camera is used only to predict coverage before the move. All fits use proprioception.
+CORNER_CAMERA = Camera.with_fovy(np.array([
+    [-.17341304,-.97684145, .12533431, .67562036],
+    [-.97893436, .18489671, .08660669,-.17170593],
+    [-.10777491,-.10767534,-.98832717, .60106211],
+    [0.,0.,0.,1.]]),61.1)
+
+# Visible faces of the two open pads in the rigidly mounted 640x360 wrist camera.
+# These contours were calibrated on the public, empty gripper at the corner-look pose.
+OPEN_PADS = tuple(np.asarray(hull,np.float32) for hull in (
+    [(244,213),(247,234),(247,247),(220,320),(217,320),(202,298),(198,276),(232,213)],
+    [(435,213),(448,213),(499,276),(487,319),(472,318),(430,245),(432,225)]))
+
+
+def touches_pad(blob):
+    hull=cv2.convexHull(blob["contour"].astype(np.float32))
+    return any(cv2.intersectConvexConvex(hull,pad)[0]>2. for pad in OPEN_PADS)
+
+
+def in_corner_picture(cloud):
+    uv=view_pixels(CORNER_CAMERA,cloud)
+    return ((uv>=[5,5])&(uv<=[635,355])).all()
+
+
+def survey_can_use_corner(vision, packet):
+    by_id={p["id"]:p for p in packet["parts"]}
+    for goal in packet["goals"]:
+        if overlapping_support(packet,goal):
+            return True
+        for key in ("part","on"):
+            p=by_id.get(goal.get(key))
+            if p and p["kind"] in ("bolt","washer"):
+                T=np.asarray(p["T_base_part"])
+                pts,_=shape(vision.catalogue.specs[p["catalogue"]])
+                if in_corner_picture(pts@T[:3,:3].T+T[:3,3]):
+                    return True
+    return False
+
+
+def survey_confirms_bolts(vision, obs, packet):
+    """Check complete selected bolt silhouettes in the measured shoulder wrist photograph."""
+    by_id={p["id"]:p for p in packet["parts"]}
+    if not packet["goals"] or any(g.get("on") or by_id[g["part"]]["kind"]!="bolt" for g in packet["goals"]):
+        return False
+    cam=wrist(obs["proprio"])
+    projections=[]
+    for goal in packet["goals"]:
+        actor=by_id[goal["part"]]
+        T=np.asarray(actor["T_base_part"])
+        pts,sections=shape(vision.catalogue.specs[actor["catalogue"]])
+        uv=view_pixels(cam,pts@T[:3,:3].T+T[:3,3])
+        if not ((uv>=[5,5])&(uv<=[635,355])).all():
+            return False
+        projections.append((uv,sections))
+    mask=vision.masks.predict(decode(obs["images"]["wrist"]))
+    blobs=component_lists([mask],[cam],vision.fixture)[0]
+    for uv,sections in projections:
+        lo,hi=uv.min(0),uv.max(0)
+        full=[b for b in blobs if b["area"]>=45 and b["vote"][0]>=.5 and
+              (b["box"][:2]>=[4,4]).all() and (b["box"][2:]<=[636,356]).all() and
+              (b["box"][:2]<hi).all() and (lo<b["box"][2:]).all()]
+        if max((pair_iou(uv,sections,b) for b in full),default=0.)<.75:
+            return False
+    return True
+
+
+def check_weak_direction(vision, parts, live, goal, masks, cameras, deadline):
+    """Resolve an ambiguous lying-bolt head only with independent agreement in all three views."""
+    from .official_bolt_direction import directed_pair,source_fields
+    fields=None
+    for i,p in enumerate(parts):
+        margin=p.get("axis_margin")
+        if (p["kind"]!="bolt" or margin is None or margin>=.012 or abs(p["rot"][2,0])>.30 or
+                min(p["refs"])<0 or deadline-perf_counter()<.4):
+            continue
+        if fields is None:
+            fields=source_fields(live,goal,masks,True)
+        pair=directed_pair(p,vision.catalogue.specs[p["catalogue"]],cameras,fields,vision.fixture.table,deadline)
+        if pair is None:
+            continue
+        original,other=pair
+        gain=other[0]-original[0]
+        if other[0]>=.80 and gain>=.05 and np.all(other[3]>=.75) and np.all(other[3]-original[3]>=.035):
+            parts[i]=p|dict(pos=other[1],rot=other[2],axis_margin=gain)
 
 
 def search_region(xy):
@@ -28,7 +115,52 @@ def overlapping_support(packet, goal):
     return np.linalg.norm(a-b)<.65*washer["dimensions"]["outer_diameter"]
 
 
-def needs_verification(vision, packet, parts, lists, cameras):
+def bolt_models(vision):
+    models=[]
+    for name,spec in vision.catalogue.specs.items():
+        if spec["kind"]=="bolt":
+            pts,sections=shape(spec)
+            pitch=np.arctan2((spec["across_flats"]-spec["diameter"])/2,spec["length"])
+            models.append((name,spec,pts,sections,pitch))
+    return models
+
+
+def fixed_source_confirms(vision, part, blob, cam, image, target):
+    """Independently refit the departing metal to the complete fixed-camera photograph."""
+    x,y,r,b=blob["box"]
+    if min(x,y,640-r,360-b)<6 or blob["vote"][0]<.80:
+        return False
+    patch=np.s_[y-5:b+5,x-5:r+5]
+    origin=np.array([x-5,y-5])
+    mask=features(image[patch],target[patch])[0]
+    region=np.zeros_like(mask)
+    cv2.fillPoly(region,[(blob["contour"]-origin).astype(np.int32)],1)
+    mask*=cv2.dilate(region,np.ones((3,3),np.uint8))
+    if mask.sum()<45:
+        return False
+    pos=plane_xy(cam,blob["uv"][None],vision.fixture.table+.018)[0]
+    models=bolt_models(vision)
+    item=(pos,mask,*origin)
+    fits=[fit(item,cam,vision,models,pose=pose) for pose in ("standing","lying")]
+    fits=sorted((a for a in fits if a is not None),key=lambda a:-a[0])
+    if not fits:
+        return False
+    for i,(score,name,centre,rot) in enumerate(fits):
+        if name!=part["catalogue"] or rot[:,0]@part["rot"][:,0]<=.95:
+            continue
+        displacement=np.linalg.norm(centre-part["pos"])
+        if i==0 and score>=.70 and displacement<.008 and (len(fits)==1 or score-fits[1][0]>=.035):
+            return True
+        # Viewed along its shaft, a lying bolt can outline the same pixels as a standing
+        # one. Keep a confident upright HOME reading when the separate metal-only fit
+        # also places its head at the measured table contact, within three millimetres.
+        if (part["rot"][2,0]<-.99 and (part.get("axis_margin") or 0.)>=.012 and
+                part["overlap"]>=.84 and score>=.79 and fits[0][0]-score<.012 and displacement<.003):
+            return True
+    return False
+
+
+def needs_verification(vision, packet, parts, lists, cameras, live, goal):
     if any(overlapping_support(packet,g) for g in packet["goals"]):
         return True
     actors={g.get(k) for g in packet["goals"] for k in ("part","on")}
@@ -36,7 +168,10 @@ def needs_verification(vision, packet, parts, lists, cameras):
         if p["id"] not in actors or p["kind"]!="bolt" or p["pos"][0]<.64:
             continue
         pts,_=shape(vision.catalogue.specs[p["catalogue"]])
-        uv=view_pixels(cameras[0],pts@p["rot"].T+p["pos"])
+        cloud=pts@p["rot"].T+p["pos"]
+        if not in_corner_picture(cloud):
+            continue
+        uv=view_pixels(cameras[0],cloud)
         if p["refs"][0]>=0 and ((uv>[3,3])&(uv<[636,356])).all():
             continue
         full=[]
@@ -55,6 +190,10 @@ def needs_verification(vision, packet, parts, lists, cameras):
             continue
         if (cropped and not any(full)) or (p["refs"][0]<0 and
                 (p["views"]==1 or (full and not any(full)))):
+            if not cropped and any(full) and any(
+                    idx>=0 and fixed_source_confirms(vision,p,lists[j][idx],cameras[j],live[j],goal[j])
+                    for j,idx in enumerate(p["refs"]) if j):
+                continue
             return True
     return False
 
@@ -112,18 +251,13 @@ def candidates(vision,obs,requested,deadline):
     cam=wrist(obs["proprio"])
     mask=vision.masks.predict(image)
     blobs=component_lists([mask],[cam],vision.fixture)[0]
-    models=[]
-    for name,spec in vision.catalogue.specs.items():
-        if spec["kind"]=="bolt":
-            pts,sec=shape(spec)
-            pitch=np.arctan2((spec["across_flats"]-spec["diameter"])/2,spec["length"])
-            models.append((name,spec,pts,sec,pitch))
+    models=bolt_models(vision)
     found=[]
     for blob in blobs:
         if perf_counter()>=deadline:
             break
         x,y,r,b=blob["box"]
-        if min(x,y)<5 or r>635 or not 35<=blob["area"]<=3500:
+        if min(x,y)<5 or r>635 or b>=360 or not 35<=blob["area"]<=3500 or touches_pad(blob):
             continue
         pos=plane_xy(cam,blob["uv"][None],vision.fixture.table+.018)[0]
         if not search_region(pos[:2]) or (b>355 and not (pos[0]<.46 and abs(pos[1])<.14)):
@@ -148,6 +282,10 @@ def candidates(vision,obs,requested,deadline):
             continue
         score,name,centre,rot=max(options,key=lambda a:a[0])
         spec=vision.catalogue.specs[name]
+        pts,_=shape(spec)
+        footprint=view_pixels(cam,pts@rot.T+centre)
+        if not ((footprint>=[-.5,-.5])&(footprint<=[639.5,359.5])).all():
+            continue
         kind=spec["kind"]
         if score < (.72 if kind=="bolt" else .78) or not in_spawn(centre):
             continue
@@ -164,6 +302,8 @@ def candidates(vision,obs,requested,deadline):
 def locate(vision, obs, packet, budget):
     scene=getattr(vision,"_corner_scene",None)
     if scene is None or packet.get("survey_id")!=scene[0]:
+        return None
+    if float(obs.get("proprio",{}).get("gripper",0.))<.98:
         return None
     q=np.asarray(obs.get("proprio",{}).get("joint_pos",[]))
     speed=np.asarray(obs.get("proprio",{}).get("joint_vel",[]))

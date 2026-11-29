@@ -38,6 +38,40 @@ def decode(value):
     return image
 
 
+def discard_bolt_head_jobs(plans, parts, audit):
+    """A single hex head can also be fitted as an edge-on nut in the source images."""
+    inferred = [g for g in plans if g.get("image_verified") and g["seat"]=="tray" and
+                g.get("clause")=="placement visible in goal images" and not g.get("on")]
+    if not inferred:
+        return plans
+    by_id = {p["id"]:p for p in parts}
+    explicit = {g.get(k) for g in plans if g.get("clause")!="placement visible in goal images"
+                for k in ("part","on")}
+    bolts = [by_id[g["part"]] for g in plans if not g.get("image_verified") and
+             g["seat"]=="tray" and not g.get("on") and by_id[g["part"]]["kind"]=="bolt"]
+    duplicates = set()
+    for job in inferred:
+        nut = by_id[job["part"]]
+        if nut["id"] in explicit or nut["kind"]!="nut" or abs(nut["rot"][2,2])>.25:
+            continue
+        for bolt in bolts:
+            axis = bolt["rot"][:,0]
+            dims = bolt["dimensions"]
+            if abs(axis[2])>.25 or abs(nut["dimensions"]["across_flats"]-dims["across_flats"])>1e-6:
+                continue
+            offset = nut["pos"]-(bolt["pos"]+.5*dims["length"]*axis)
+            depth = float(offset@axis)
+            radial = np.linalg.norm(offset-depth*axis)
+            if abs(depth)<=.5*dims["head_height"] and radial<=.25*dims["across_flats"]:
+                duplicates.add(nut["id"])
+                break
+    if duplicates:
+        audit[:] = [a for a in audit if a["part"] not in duplicates]
+        audit.extend(dict(part=part,decision="duplicate",reason="inferred nut centre inside assigned bolt head")
+                     for part in sorted(duplicates))
+    return [g for g in plans if g["part"] not in duplicates]
+
+
 class OfficialPerception:
     def locate_surveyed(self,obs,packet,*,failed_part=None,budget_seconds=8.):
         """Check an empty-hand survey. An explicitly rejected first grasp may name its actor."""
@@ -46,7 +80,19 @@ class OfficialPerception:
         if self.check_corner_sources and result is not None and (
                 packet.get("check_corner_pose") or (not packet.get("goals") and
                 any(p["kind"] in ("bolt","washer") for p in result.get("parts",())))):
-            result["check_corner_pose"]=True
+            from .official_corner_sources import survey_confirms_bolts, survey_can_use_corner
+            try:
+                verified=survey_confirms_bolts(self,obs,result)
+            except (MemoryError,cv2.error):
+                verified=False
+            if verified:
+                result.pop("check_corner_pose",None)
+                if packet.get("check_corner_pose"):
+                    result["corner_pose_verified"]=True
+            elif survey_can_use_corner(self,result):
+                result["check_corner_pose"]=True
+            else:
+                result.pop("check_corner_pose",None)
         return result
 
     def locate_again(self,obs,expected,*,budget_seconds=5.):
@@ -121,15 +167,32 @@ class OfficialPerception:
         start=perf_counter()
         self.side_cameras={}
         self.retry_bolt_sources={}
+        if obs.get("step")==0:
+            self._corner_scene=None
+            self._corner_home_packet=None
         try:
             packet=self._observe(obs,start,start+budget_seconds)
+            if packet.get("budget_limited") and not packet.get("goals"):
+                packet.update(reading_failed=True,reading_failure="deadline")
             if self.dense:packet["side_camera_fit"]=getattr(self,"survey_side_quality",{})
             # Reject invalid numeric geometry before it can enter the arm's planners.
             json.dumps(packet,allow_nan=False)
             return self._survey_packet(obs,packet)
-        except (ValueError,TypeError,KeyError,IndexError,ArithmeticError,MemoryError,np.linalg.LinAlgError,cv2.error) as exc:
+        except Exception as exc:
+            if obs.get("step")==0:
+                self._corner_home_packet=None
+                self._corner_scene=None
             self.side_cameras={}
+            self.retry_bolt_sources={}
+            if isinstance(exc,MemoryError) or (isinstance(exc,(cv2.error,RuntimeError)) and
+                    any(s in str(exc).lower() for s in ("insufficient memory","bad allocation","out of memory","failed to allocate","bad_alloc"))):
+                reason="allocation"
+            elif isinstance(exc,TimeoutError):
+                reason="deadline"
+            else:
+                reason="exception"
             return self._survey_packet(obs,dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,
+                        reading_failed=True,reading_failure=reason,
                         unresolved=[f"observation unavailable ({type(exc).__name__})"],seconds=perf_counter()-start))
 
     def _survey_packet(self,obs,packet):
@@ -154,7 +217,8 @@ class OfficialPerception:
         goal_camera,goal_pose,_=choose_goal_camera(live[0],goal[0],camera,self.goal_camera,self.fixture)
         fit=fit_pose(self.fixture,[live[0],goal[0]],[camera,goal_camera])
         if fit is None:
-            return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,unresolved=["fixture unavailable"],seconds=perf_counter()-start)
+            return dict(parts=[],goals=[],seats={},fixture_fit_poor=True,uncertain_goals=True,
+                        reading_failed=True,reading_failure="fixture_unavailable",unresolved=["fixture unavailable"],seconds=perf_counter()-start)
         pose=fit["pose"]
         if self.dense:
             from .official_dense_runtime import cameras as dense_cameras
@@ -258,6 +322,10 @@ class OfficialPerception:
             from .official_fixture_bolts import revisit as check_face
             aligned = np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical) < .02
             check_face(self,parts,obs,live,goal,masks,cameras,lists,pose,fit["poor"],aligned,deadline)
+        if self.check_corner_sources and obs.get("step")==0 and goal_pose=="home" and (
+                np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02):
+            from .official_corner_sources import check_weak_direction
+            check_weak_direction(self,parts,live,goal,masks,cameras,deadline)
         packet = self._finish_parts(parts, obs, fit, pose, live, goal, masks, goal_masks, cameras,
                                     goal_cameras, goal_pose, start, deadline)
         if self.check_corner_sources and obs.get("step") == 0:
@@ -265,7 +333,7 @@ class OfficialPerception:
             self._corner_scene = (getattr(self, "_survey_serial", 0) + 1, tuple(parts),
                                   (obs, fit, pose, live, goal, masks, goal_masks, cameras, goal_cameras, goal_pose))
             from .official_corner_sources import needs_verification
-            if needs_verification(self, packet, parts, lists, cameras):
+            if needs_verification(self, packet, parts, lists, cameras, live, goal):
                 packet["check_corner_pose"] = True
         return packet
 
@@ -283,6 +351,8 @@ class OfficialPerception:
         plans,missing=ground(obs["instruction"],parts,seats,masks,goal_masks,cameras,goal_cameras)
         aligned=np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical)<.02
         plans,audit=reconcile(plans,parts,seats,fits,live,goal,masks,goal_masks,cameras,goal_cameras,aligned)
+        if self.check_corner_sources:
+            plans=discard_bolt_head_jobs(plans,parts,audit)
         missing=unresolved_after_images(missing,plans,parts)
         from .official_tray_pose import apply as read_tray_poses
         read_tray_poses(plans,parts,seats,masks,goal_masks,goal_cameras)

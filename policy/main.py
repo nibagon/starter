@@ -349,6 +349,7 @@ class World:
             print(f"[rc] second look at {name} (on edge): centre moved {moved * 1000:.1f} mm (agreement {agreement:.2f})", flush=True)
             return {**part, "T": T_new}
         try:
+            print(f"[rc] entering flat look {name} at step {self.step_index}, pid {os.getpid()}", flush=True)
             centre, degrees, confidence = self.nut_yaw(raw["images"]["wrist"], raw["proprio"], T[:3, 3], part["catalogue"])
         except Exception as exc:  # a failed second look must not cost the job
             print(f"[rc] second look failed: {type(exc).__name__}: {exc}", flush=True)
@@ -450,6 +451,8 @@ class RCPolicy(Policy):
         return vision, ControllerWorld, observe_flat_nut, observe_seat, observe_edge_nut, kin, motion, skills
 
     def _load_alt(self):
+        import faulthandler
+        faulthandler.enable()                                 # (a fatal signal in this stack leaves a stack trace in the log)
         from .alt.ctl import kin, motion, skills
         from .alt.see.official_edge_nut import observe_edge_nut
         from .alt.see.official_nut_yaw import observe_flat_nut

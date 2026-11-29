@@ -538,6 +538,9 @@ TAMP_PLAY = float(os.environ.get("RC_TAMP_PLAY", "0.0015"))
 # A nut held between the pads sits this far from their modelled middle along the closing axis (palm y), whatever the
 # nut and however it was taken (measured on 84 carries: 0.69 mm, sd 0.01); the release over a hex pocket allows for it.
 NUT_MID_Y = float(os.environ.get("RC_NUT_MID_Y", "0.00069"))
+# The same offset for a washer let go over a standing bolt (0: off, as before): held across its ring it sits the
+# same way between the pads, and the scorer gives full marks only within a quarter of its play about the bolt's axis.
+WASHER_MID_Y = float(os.environ.get("RC_WASHER_MID_Y", "0.0"))
 TAMP_STEPS = int(os.environ.get("RC_TAMP_STEPS", "10"))
 TAMP_ABOVE = float(os.environ.get("RC_TAMP_ABOVE", "0.0005"))      # the pads' lowest corner against where the washer's top belongs
 CAREFUL_SHORT = {"bolt on its head": 0.016, "bolt leaning": 0.009}      # held back within this of the grasp: close there
@@ -2324,6 +2327,8 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None, turn
         T_release[:2, 3] += shift
         if NUT_MID_Y and not ACC and part["shape"] == "nut" and seat["kind"] == "hex_pocket":
             T_release[:2, 3] -= NUT_MID_Y * T_release[:2, 1]     # where the nut really sits between the pads
+        if WASHER_MID_Y and part["shape"] == "washer" and seat["kind"] == "on_bolt":
+            T_release[:2, 3] -= WASHER_MID_Y * T_release[:2, 1]  # (the same for a washer over a standing bolt)
         plain = tray and seat.get("pose") != "standing"         # (a bolt being stood is set down as carefully as before)
         down = straight(arm.target, T_release, TRAY_LINE if plain else (0.012 if tray else SEAT_LINE),
                         fast=STAND_FAST if (tray and not plain) else 0.0, near=LINE_NEAR) or [q_rel]   # into the tray too: a standing bolt goes down between walls and neighbours
