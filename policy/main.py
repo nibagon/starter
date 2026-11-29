@@ -484,23 +484,7 @@ class RCPolicy(Policy):
         self.fixture_first = None
         if packet.get("T_base_fixture") is not None and not packet.get("fixture_fit_poor"):
             self.fixture_first = {k: packet[k] for k in ("T_base_fixture", "seats", "fixture_fit_poor") if k in packet}
-        if self.reads == "see" and self.task in RELIT_TASKS and not _has_job(packet):
-            for way in [w for w in str(RELIT_WAYS).split(",") if w]:
-                if time.perf_counter() - t0 > RELIT_SECONDS:
-                    break
-                try:
-                    other = _named_only(self.vision.observe(_relit(obs, way)), obs.get("instruction"))
-                except Exception as exc:                      # a failed extra reading costs nothing
-                    print(f"[rc] reading with the pictures changed ({way}) failed: {type(exc).__name__}: {exc}", flush=True)
-                    continue
-                if _has_job(other) and not other.get("unresolved"):
-                    if self.fixture_first:                    # (the bolt from these pictures, the fixture from the first ones)
-                        other = {**other, **self.fixture_first}
-                    other["survey"] = False                   # (no survey look from the pictures as they are over this reading)
-                    other.pop("survey_poses", None)
-                    packet, self.relit = other, way
-                    print(f"[rc] no job from the pictures as they are; read again with their brightness changed ({way})", flush=True)
-                    break
+        self.first_obs = obs if (self.reads == "see" and self.task in RELIT_TASKS) else None
         print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}"
               + ("" if self.reads == "see" else f" ({self.reads} perception)"), flush=True)
         survey = getattr(self.vision, "locate_surveyed", None)
@@ -511,9 +495,42 @@ class RCPolicy(Policy):
             self.action = next(self.skill)
             return
         jobs, world = self._plan(packet, t0)
+        if not jobs:
+            jobs, world = self._reread(jobs, world, t0)
         if jobs:
             self.skill = self._run(self.arm, world, jobs)
             self.action = next(self.skill)
+
+    def _reread(self, jobs, world, t0):
+        """(RELIT_TASKS) Everything that exists has been tried and there is no job: the first observation is read
+        again with the brightness of its pictures changed, one way after the other; the first reading that resolves
+        the instruction with a job for a part of a kind it names is planned. The fixture of the first reading is
+        kept when its fit was good (a brightened reading has given the bolt right and the fixture 12 cm off)."""
+        obs = getattr(self, "first_obs", None)
+        if obs is None or self.reads != "see":
+            return jobs, world
+        began = time.perf_counter()
+        for way in [w for w in str(RELIT_WAYS).split(",") if w]:
+            if time.perf_counter() - began > RELIT_SECONDS or getattr(self, "spent", 0.0) > 30.0:
+                break
+            try:
+                other = _named_only(self.vision.observe(_relit(obs, way)), obs.get("instruction"))
+                if not (_has_job(other) and not other.get("unresolved")):
+                    continue
+                if self.fixture_first:                        # (the part from these pictures, the fixture from the first ones)
+                    other = {**other, **self.fixture_first}
+                other["survey"] = False
+                other.pop("survey_poses", None)
+                print(f"[rc] no job from the pictures as they are; read again with their brightness changed ({way})", flush=True)
+                again, world2 = self._plan(other, t0)
+            except Exception as exc:                          # a failed extra reading costs nothing
+                print(f"[rc] reading with the pictures changed ({way}) failed: {type(exc).__name__}: {exc}", flush=True)
+                continue
+            if again:
+                self.relit = way
+                return again, world2
+        self.world = world                                    # (the world of the reading as it was)
+        return jobs, world
 
     def _run(self, arm, world, jobs):
         """The routine for the jobs; in a task with a second attempt it also leaves a record of how they ended."""
@@ -738,6 +755,8 @@ class RCPolicy(Policy):
                 print(f"[rc] second look from the shoulder turned {off:+.2f} rad used at step {self.world.step_index}", flush=True)
                 break
         jobs, world = self._plan(packet, t0)
+        if not jobs:
+            jobs, world = self._reread(jobs, world, t0)
         if not jobs:
             return "nothing to do"
         return (yield from self._run(arm, world, jobs))
