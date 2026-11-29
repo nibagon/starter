@@ -473,6 +473,7 @@ class RCPolicy(Policy):
         self.stacks["see"][0].check_crowded_bolts = self.task in CAREFUL_TASKS   # bolts close together: read again
         self.stacks["see"][0].split_touching_groups = self.task in SPLIT_TASKS
         self.stacks["see"][0].check_cropped_bolt_direction = self.task in SPLIT_TASKS
+        self.stacks["see"][0].check_fixture_bolts = self.task in SPLIT_TASKS
         wanted = "alt" if self.task in ALT_TASKS else ("mesh" if self.task in MESH_TASKS else "see")
         if wanted == "alt" and self.task in ALT_MAIN_CTL_TASKS:
             wanted = "altsee"
@@ -869,6 +870,42 @@ class RCPolicy(Policy):
             return "nothing to do"
         return (yield from self._run(arm, world, jobs))
 
+    def _guess(self, world, shapes):
+        """(careful tasks) No job could be read from the instruction. What it NAMES decides what is tried:
+        - a washer and a bolt, and no tray, hole or pocket: the washer over the bolt that stands on its head and that
+          it fits (the closest fit when there are several);
+        - a washer otherwise, or a nut: nothing (a bolt is never moved for an instruction about another part: the
+          bolt a washer is meant for must stay where it stands, or the washer can never count);
+        - else: the only bolt seen is stood on its head in the tray."""
+        text = str((getattr(self, "record", None) or {}).get("instruction") or "").lower()
+        bolts = [name for name, kind in shapes.items() if kind.startswith("bolt")]
+        if "washer" in text:
+            if "bolt" in text and not any(word in text for word in ("tray", "hole", "bore", "pocket")):
+                pairs = []
+                for w in (name for name, kind in shapes.items() if kind.startswith("washer")):
+                    for b in bolts:
+                        try:
+                            washer, bolt = world.part(w), world.part(b)
+                            if (float(np.array(bolt["T"], float)[2, 0]) < -0.9
+                                    and float(bolt["diameter"]) < float(washer["hole"]) < float(bolt["across_flats"])):
+                                pairs.append((float(washer["hole"]) - float(bolt["diameter"]), str(w), str(b)))
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                if pairs:
+                    _play, w, b = min(pairs)
+                    print(f"[rc] no job could be read; the instruction names a washer and a bolt: {w} goes over {b}, "
+                          f"which stands on its head", flush=True)
+                    return [{"part": w, "seat": "", "on": b, "pose": ""}]
+            print("[rc] no job could be read; the instruction names a washer: no bolt is moved", flush=True)
+            return []
+        if "nut" in text:
+            print("[rc] no job could be read; the instruction names a nut: no bolt is moved", flush=True)
+            return []
+        if len(bolts) == 1:
+            print(f"[rc] no job could be read; {bolts[0]}, the only bolt, will be stood on its head in the tray", flush=True)
+            return [{"part": bolts[0], "seat": "tray", "on": "", "pose": "standing", "soft_pose": True}]
+        return []
+
     def _plan(self, packet, t0):
         """The world and the jobs for a perception packet."""
         world = World(self.ControllerWorld(packet), self.nut_yaw, self.seat_look, self.edge_look)
@@ -891,10 +928,7 @@ class RCPolicy(Policy):
         shapes = {p.get("id"): str(p.get("catalogue") or "") for p in packet.get("parts", [])}
         careful = getattr(self, "task", "") in STAND_TASKS
         if (careful or getattr(self, "task", "") in CAREFUL_TASKS) and not jobs:
-            bolts = [name for name, kind in shapes.items() if kind.startswith("bolt")]
-            if len(bolts) == 1:
-                jobs = [{"part": bolts[0], "seat": "tray", "on": "", "pose": "standing", "soft_pose": True}]
-                print(f"[rc] no job could be read; {bolts[0]}, the only bolt, will be stood on its head in the tray", flush=True)
+            jobs = self._guess(world, shapes)
         if TEST_WRONG_BOLT and not getattr(self, "fresh", False) and len(jobs) == 1 and jobs[0]["seat"] == "tray" and shapes.get(jobs[0]["part"], "").startswith("bolt"):
             wrong = [name for name, kind in shapes.items() if kind.startswith("bolt") and name != jobs[0]["part"]]
             if wrong:                                         # TEST ONLY: as if the instruction had been read wrongly

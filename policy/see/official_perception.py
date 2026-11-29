@@ -57,6 +57,7 @@ class OfficialPerception:
 
     split_touching_groups = False
     check_cropped_bolt_direction = False
+    check_fixture_bolts = False
 
     def __init__(self,assets,weights):
         self._cpu_limits=bound_loaded_pools(cv2)
@@ -225,6 +226,10 @@ class OfficialPerception:
             from .official_touching_groups import revisit
             aligned_views = np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical) < .02
             revisit(self,parts,live,goal,masks,cameras,lists,pose,aligned_views,deadline)
+        if self.check_fixture_bolts:
+            from .official_fixture_bolts import revisit as check_face
+            aligned = np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical) < .02
+            check_face(self,parts,obs,live,goal,masks,cameras,lists,pose,fit["poor"],aligned,deadline)
         parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
         for i,p in enumerate(parts):
             p["id"]=f'{p["kind"]}_{i}'
