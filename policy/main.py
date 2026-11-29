@@ -9,6 +9,7 @@ model snapshot (/weights/part_masks_v1). No network, no files written.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 import traceback
@@ -66,6 +67,24 @@ STAND_TASKS = {t for t in os.environ.get("RC_STAND_TASKS", "").split(",") if t} 
 # which a repetition that gave no job at all stands the only bolt seen in the tray. Nothing changes in a repetition
 # that goes well the first way.
 CAREFUL_TASKS = {t for t in os.environ.get("RC_CAREFUL_TASKS", "2").split(",") if t}
+
+
+def _task_settings():
+    """{task_id: {name of a constant in policy/ctl/skills.py: value}}: settings of the first controller that differ
+    by task (policy/task_settings.json; RC_TASK_SETTINGS, a JSON string, replaces it)."""
+    text = os.environ.get("RC_TASK_SETTINGS")
+    try:
+        if text is None:
+            path = HERE / "task_settings.json"
+            text = path.read_text(encoding="utf-8") if path.is_file() else "{}"
+        table = json.loads(text)
+        return {str(task): dict(values) for task, values in table.items()}
+    except Exception as exc:
+        print(f"[rc] task settings unreadable ({type(exc).__name__}: {exc}); none used", flush=True)
+        return {}
+
+
+TASK_SETTINGS = _task_settings()
 # The tasks read by the second perception (policy/alt: pixel classifier, a detector's size votes and fits to the
 # parts' meshes). Judged with the same controller it seated the bolt and the nut of these tasks more exactly; the
 # first perception (policy/see) reads every other task, and every task when the second is not there or fails.
@@ -343,6 +362,14 @@ class RCPolicy(Policy):
          self.kin, self.motion, self.skills) = self.stacks[name]
         if hasattr(self.skills, "CAREFUL"):                   # (the controller of the second perception has no such switch)
             self.skills.CAREFUL = getattr(self, "task", "") in CAREFUL_TASKS
+        if name != "alt" and TASK_SETTINGS:                   # the first controller's settings for this task
+            own = self.__dict__.setdefault("skill_defaults", {})
+            for key, value in own.items():
+                setattr(self.skills, key, value)
+            for key, value in TASK_SETTINGS.get(getattr(self, "task", ""), {}).items():
+                if hasattr(self.skills, key):
+                    own.setdefault(key, getattr(self.skills, key))
+                    setattr(self.skills, key, type(own[key])(value))
 
     # ------------------------------------------------------------------ one repetition
     def _start(self, obs: dict[str, Any]) -> None:

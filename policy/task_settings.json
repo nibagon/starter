@@ -1,0 +1,10 @@
+{
+ "bolt_to_tray": {
+  "PICK_LINE": 0.018,
+  "PICK_STILL": 0.3,
+  "PICK_TOL": 0.006,
+  "TRAY_LINE": 0.02,
+  "TRAY_STILL": 0.6,
+  "TRAY_TOL": 0.012
+ }
+}
