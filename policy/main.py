@@ -61,10 +61,11 @@ STAND_ALWAYS = os.environ.get("RC_STAND_ALWAYS", "0") == "1"     # every bolt fo
 # and in which a repetition that gave no job at all stands the only bolt on the table in the tray. One repetition
 # of this task has scored nothing in every run; a bolt standing in the tray also counts where it was only asked
 # into the tray, so the precaution costs a few steps at most.
-STAND_TASKS = {t for t in os.environ.get("RC_STAND_TASKS", "2").split(",") if t}
+STAND_TASKS = {t for t in os.environ.get("RC_STAND_TASKS", "").split(",") if t}      # (none: not judged yet)
 # The tasks read by the second perception (policy/alt: pixel classifier, a detector's size votes and fits to the
 # parts' meshes). Judged with the same controller it seated the bolt and the nut of these tasks more exactly; the
 # first perception (policy/see) reads every other task, and every task when the second is not there or fails.
+# Those tasks are also played by the controller the second perception was judged with (policy/alt/ctl).
 ALT_TASKS = {t for t in os.environ.get("RC_ALT_TASKS", "bolt_and_nut_to_fixture,1").split(",") if t}
 
 
@@ -259,7 +260,8 @@ class RCPolicy(Policy):
         self.skill = None
         self.last_grip = 1.0
         print(f"[rc] loaded: perception weights from {weights_dir() / 'part_masks_v1'}", flush=True)
-        self.stacks = {"see": (self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look)}
+        self.stacks = {"see": (self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look,
+                               kin, motion, skills)}
         self.reads = "see"
         if ALT_TASKS and (HERE / "alt").is_dir():
             # the detector's library switches OpenCV's threads off for the whole process when it is imported, and the
@@ -275,6 +277,7 @@ class RCPolicy(Policy):
             cv2.setNumThreads(self.cv_threads["see"])
 
     def _load_alt(self):
+        from .alt.ctl import kin, motion, skills
         from .alt.see.official_edge_nut import observe_edge_nut
         from .alt.see.official_nut_yaw import observe_flat_nut
         from .alt.see.official_perception import ControllerWorld, OfficialPerception
@@ -283,22 +286,23 @@ class RCPolicy(Policy):
         vision = OfficialPerception(HERE / "alt" / "assets", weights_dir() / "part_masks_v1")
         if getattr(vision, "hints", None) is None:
             raise RuntimeError("its detector is not in the model snapshot")
-        return vision, ControllerWorld, observe_flat_nut, observe_seat, observe_edge_nut
+        return vision, ControllerWorld, observe_flat_nut, observe_seat, observe_edge_nut, kin, motion, skills
 
     def _use(self, name):
         if name != self.reads and name in getattr(self, "cv_threads", {}):
             import cv2
             cv2.setNumThreads(self.cv_threads[name])
         self.reads = name
-        self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look = self.stacks[name]
+        (self.vision, self.ControllerWorld, self.nut_yaw, self.seat_look, self.edge_look,
+         self.kin, self.motion, self.skills) = self.stacks[name]
 
     # ------------------------------------------------------------------ one repetition
     def _start(self, obs: dict[str, Any]) -> None:
         t0 = time.perf_counter()
-        self.arm = self.motion.Arm()
         self.skill, self.status, self.last_grip = None, "", 1.0
         self.task = str(obs.get("task_id"))
         self._use("alt" if "alt" in self.stacks and str(obs.get("task_id")) in ALT_TASKS else "see")
+        self.arm = self.motion.Arm()
         try:
             packet = self.vision.observe(obs)
             if self.reads == "alt" and not any(g.get("part") and (g.get("seat") or g.get("on")) for g in packet.get("goals", [])):
@@ -308,6 +312,7 @@ class RCPolicy(Policy):
                 raise
             print(f"[rc] second perception failed ({type(exc).__name__}: {exc}); the first reads this repetition", flush=True)
             self._use("see")
+            self.arm = self.motion.Arm()
             packet = self.vision.observe(obs)
         print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}"
               + (" (second perception)" if self.reads == "alt" else ""), flush=True)
