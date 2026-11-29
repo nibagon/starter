@@ -2395,6 +2395,17 @@ def _pass(arm, world, jobs, placed, log, hand):
         job["ended"] = job.get("ended", []) + [str(status)]
 
 
+# TIP_CHECK: a lying bolt that is to be stood on its head is taken by its tip. When the first look has read it back
+# to front (seen under the wide variation: M30x100, axis turned end for end, 5 mm off in place), the hand goes to its
+# head instead, closes there, and the bolt is stood in the tray head UP: 3 points instead of 104. The pads tell:
+# on a shank they stop 0.026 below the reading its diameter gives (0.017-0.026 in 82 grasps of M16, M24 and M30
+# by the tip), on the head of the M30 0.087 ABOVE it. When they stop more than TIP_CHECK_WIDER above, the bolt is
+# let go where it lies, taken to be the other way round (its pose turned half a turn about the vertical) and the job
+# is planned again, once. Off unless set (RC_TIP_CHECK=1 or the module attribute; read when used).
+TIP_CHECK = os.environ.get("RC_TIP_CHECK", "0") == "1"
+TIP_CHECK_WIDER = float(os.environ.get("RC_TIP_CHECK_WIDER", "0.02"))
+
+
 def _one_job(arm, world, job, placed, log, hand, last=False):
     """One part to its seat. Returns "done", "skipped", "failed: ..." or "lay it down first" (a standing bolt was laid
     down and looked at again: call once more)."""
@@ -2479,6 +2490,20 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job))
     if not status and hasattr(g, "verified_washer"):
         part = g.verified_washer
+    if (TIP_CHECK and not status and g.kind == "bolt lying, by the tip" and not job.get("turned_round")
+            and getattr(g, "reading", None) is not None and g.reading > g.held + TIP_CHECK_WIDER and hasattr(world, "set_pose")):
+        job["turned_round"] = True
+        log(f"{name}: the pads stopped {g.reading - g.held:+.3f} wider than its shank allows: this end is its head; "
+            f"let go and taken the other way round, at step {world.step()}")
+        for _ in range(8):                                    # let go where it lies
+            yield arm.hold(), g.open
+        up = raised(arm.target, 0.08)
+        if up is not None:
+            yield from move(arm, up, g.open, tol=0.03, max_steps=40)
+        T = np.array(part["T"], float)
+        T[:3, :3] = _rot_z(math.pi) @ T[:3, :3]               # end for end, about the vertical through its middle
+        world.set_pose(name, T)
+        return "lay it down first"
     if (CAREFUL and status and "could not get to the part" in status and g.kind == "bolt on its head" and not job.get("faced")):
         job["faced"] = True
         other = faced_grasp(part, seat, job.get("pose") or "", fixture, kin.HOME_Q)
@@ -2521,10 +2546,11 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
             log(f"{name} -> {label}: {why} at step {world.step()}")
             return why
         log(f"{name}: {why}; carrying it as it is, at step {world.step()}")
-    if (not status and STAND_VIA_TABLE and seat["kind"] == "tray" and seat.get("pose") == "standing" and part["shape"] == "bolt"
-            and g.kind == "bolt leaning" and not job.get("restood")):
+    if (not status and (STAND_VIA_TABLE or job.get("via_table")) and seat["kind"] == "tray" and seat.get("pose") == "standing"
+            and part["shape"] == "bolt" and g.kind == "bolt leaning" and not job.get("restood")):
+        # (via_table: a second attempt's job, after the direct way has not brought the bolt into the tray)
         room_ = _stand_room(arm, g, part, seat, fixture, others)
-        if room_ is None or room_ < STAND_VIA_BELOW:
+        if room_ is None or room_ < STAND_VIA_BELOW or job.get("via_table"):
             job["restood"] = True
             why = yield from lay_on_table(arm, world, name, part, g, fixture, others, log)
             if why is None:
@@ -2881,7 +2907,25 @@ def unwanted_out(arm, before, in_tray, world, jobs, log):
             part, _seat = _stands_in_tray(before, in_tray)
             same = [n for n, p in seen if float(np.linalg.norm(p["T"][:2, 3] - part["T"][:2, 3])) < 0.04]
             if not same:
-                out.append((in_tray["part"], part))           # not seen by the fresh look: where it was let go
+                # not seen in the tray by the fresh look. In the tray unseen, or not there at all (the job that
+                # "stood" it closed on nothing)? When the look sees as many bolts on the table as the look before
+                # knew in all, it is one of those: nothing is taken out of the tray
+                def bolts(w, on_table):
+                    count = 0
+                    for n_ in w.parts():
+                        try:
+                            p_ = w.part(n_)
+                            if p_["shape"] == "bolt" and not (on_table and _in_tray(p_["T"][:2, 3], fixture)):
+                                count += 1
+                        except (KeyError, TypeError):
+                            pass
+                    return count
+                if bolts(world, True) < bolts(before, False):
+                    known = in_tray["part"]                   # (never under a name the fresh look uses for another part)
+                    out.append((known if known not in world.parts() else known + "_before", part))
+                else:
+                    log(f"second attempt -> the bolt believed to stand in the tray is not seen there, and every bolt is seen "
+                        f"on the table: nothing is taken out, at step {world.step()}")
             else:
                 # seen: as it is believed to stand (what it is and where it was let go are known from the job that
                 # stood it there; the look of a bolt between the tray's walls is less sure), under the look's name
@@ -3015,3 +3059,109 @@ def believed_in_tray(record):
             and (job.get("ended") or [""])[-1] == "done"):
         return job
     return None
+
+
+def press_washer(arm, world, base, washer, fixture, others, log):
+    """A washer that sits on the shank of a standing bolt (base, as a fresh look describes it) is pressed down onto
+    the bolt's head: the pads, closed to half way between the shank and the washer's rim, come straight down either
+    side of the shank until they are where the washer's top belongs, or are held back. Returns (None, how far above
+    that the pads stopped in metres) or (why not, None)."""
+    a, c = base["T"][:3, 0], base["T"][:3, 3]
+    L, H = base["length"], base["head_height"]
+    face, tip = c + a * (L - H) / 2, c - a * (L + H) / 2     # the bearing face (it looks up) and the shank's end
+    shank, rim, t = float(base["diameter"]), float(washer["outer_diameter"]), float(washer["thickness"])
+    shut = kin.command_for_gap(0.5 * (shank + rim))
+    best = None
+    for k in range(6):                                        # the fingers' direction: the one with the most room
+        opening = _rot_z(k * math.pi / 6) @ np.array([0.0, 1.0, 0.0])
+        T_dn = kin.pose(kin.look(-UP, opening), [face[0], face[1], 0.0])
+        T_dn[2, 3] = face[2] + t + TAMP_ABOVE - pads_lowest(T_dn, shut)
+        T_up = T_dn.copy()
+        T_up[2, 3] += float(tip[2] - face[2]) + 0.03          # the pads' ends 3 cm above the shank's end
+        q_up = solve(T_up, kin.HOME_Q, True)
+        if q_up is None:
+            continue
+        q_dn, ok = kin.ik(T_dn, q_up)
+        if not ok or min(kin.safety_margin(q_up)[0], kin.safety_margin(q_dn)[0]) < 0.02:
+            continue
+        room = min(clear.clearance(q_dn, fixture, command=shut, others=others or None)[0],
+                   clear.clearance(q_up, fixture, command=shut, others=others or None)[0])
+        if best is None or room > best[0]:
+            best = (room, q_up, q_dn)
+        if room > 0.012:
+            break
+    if best is None or best[0] < 0.0:
+        return "failed: no pose for pressing the washer down", None
+    _, q_up, q_dn = best
+    round_it = list(others or []) + part_spheres(base)        # on the way there the bolt itself is something to keep clear of
+    free = lambda q0, q1: path_clear(q0, q1, fixture, command=1.0, others=round_it) > 0.015
+    there = yield from travel(arm, route(arm.target, q_up, fixture, command=1.0, others=round_it), 1.0, tol=0.05, last_tol=0.004,
+                              settle=0.05, free=free)
+    if not there:
+        return "failed: the pose above the bolt was not reached", None
+    last = None
+    for _ in range(14):                                       # the pads to their gap, above the bolt
+        obs = yield arm.hold(), shut
+        if last is not None and abs(obs["gripper"] - last) < 0.004:
+            break
+        last = obs["gripper"]
+    yield from move(arm, q_dn, shut, tol=0.003, speed=0.3, max_steps=90)     # (held back by the washer: that is the press)
+    obs = None
+    for _ in range(3):
+        obs = yield arm.hold(), shut
+    above = pads_lowest(kin.palm(np.asarray(obs["joint_pos"], float)), shut) - float(face[2] + t)
+    yield from move(arm, q_up, shut, tol=0.006, max_steps=60)
+    for _ in range(3):
+        yield arm.hold(), 1.0
+    return None, float(above)
+
+
+def another_way(arm, world, jobs, log):
+    """In a second attempt, for jobs "a bolt into the tray" whose bolt is still on the table after a job for it has
+    been done: a lying bolt is moved to open table first, tip toward the robot, and taken by its tip there; a
+    leaning bolt is marked to be laid on the table first and stood from there."""
+    try:
+        fixture = world.fixture()
+    except Exception:
+        return
+    for j in jobs:
+        try:
+            part = world.part(j["part"])
+            if part["shape"] != "bolt" or _in_tray(part["T"][:2, 3], fixture):
+                continue
+        except (KeyError, TypeError):
+            continue
+        down = float(part["T"][2, 0])
+        if abs(down) < 0.6 and not j.get("staged"):           # lying
+            others = []
+            for other in world.parts():
+                if other != j["part"]:
+                    try:
+                        others += part_spheres(world.part(other))
+                    except (KeyError, TypeError):
+                        pass
+            j["staged"] = True
+            log(f"second attempt -> {j['part']} still lies on the table: moved to open table first, at step {world.step()}")
+            clean = {k: v for k, v in part.items() if k not in ("roll", "turn", "opening")}
+            why = yield from restage(arm, world, j["part"], clean, fixture, others, log)
+            if why is not None:
+                log(f"second attempt -> {j['part']}: {why}; taken where it lies, at step {world.step()}")
+        elif -0.97 < down <= -0.6:                            # leaning
+            j["via_table"] = True
+            log(f"second attempt -> {j['part']} still leans: it will be laid on the table first, at step {world.step()}")
+
+
+def any_bolt_in_tray(world):
+    """Whether the look saw a bolt over the tray."""
+    try:
+        fixture = world.fixture()
+    except Exception:
+        return False
+    for n in world.parts():
+        try:
+            p = world.part(n)
+            if p["shape"] == "bolt" and _in_tray(p["T"][:2, 3], fixture):
+                return True
+        except (KeyError, TypeError):
+            pass
+    return False

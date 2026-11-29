@@ -77,20 +77,36 @@ SECOND_LOOKS = int(os.environ.get("RC_SECOND_LOOKS", "3"))     # fresh looks fro
 ACT_BUDGET = float(os.environ.get("RC_ACT_BUDGET", "60"))      # seconds inside act() a repetition may use
 LOOK_RESERVE = 15.0                                            # no new look when less than this would be left
 TEST_WRONG_BOLT = os.environ.get("RC_TEST_WRONG_BOLT", "0") == "1"   # TEST ONLY: the first job takes the other bolt
+TEST_MISS = float(os.environ.get("RC_TEST_MISS", "0"))               # TEST ONLY: metres by which the first routine misplaces every bolt
 TEST_LAY = os.environ.get("RC_TEST_LAY", "0") == "1"                 # TEST ONLY: the first job lays its bolt in the tray instead of standing it
 
 
 # Tasks in which a first look that gives NO JOB is repeated on the same pictures with their brightness changed: in a
-# dark or tinted scene the first perception can miss a part that lies in plain view (a lying M30 bolt under the wide
-# variation profile: no job, the arm never moved). RELIT_WAYS in turn ("mean:110" scales each picture so that its
-# mean is 110, "gain:1.25", "gamma:0.7"); the first reading that gives a job is used. None by default.
+# dark or tinted scene with parts lying against one another the first perception can miss a part that lies in plain
+# view (a lying M30 bolt with a large washer against it under the wide variation profile: no job, the arm never
+# moved). RELIT_WAYS in turn ("mean:110" scales each picture so that its mean is 110, "gain:1.25", "gamma:0.85");
+# the first reading with a job for a part of a kind the instruction names is used (goals for other kinds of part are
+# dropped from it: such a reading once offered the nut for the tray where the bolt was asked for). None by default.
 RELIT_TASKS = {t for t in os.environ.get("RC_RELIT_TASKS", "2").split(",") if t}
-RELIT_WAYS = os.environ.get("RC_RELIT_WAYS", "mean:110,gain:1.25,gamma:0.7,mean:130")
+RELIT_WAYS = os.environ.get("RC_RELIT_WAYS", "mean:110,mean:120,gamma:0.85,mean:130,mean:100,gain:1.25,gamma:0.7")
+RELIT_SECONDS = float(os.environ.get("RC_RELIT_SECONDS", "25"))   # no further reading once the first look has taken this long
 RELIT_ALL = os.environ.get("RC_RELIT_ALL", "0") == "1"       # every later picture of that repetition the same way too
 
 
 def _has_job(packet):
     return any(g.get("part") and (g.get("seat") or g.get("on")) for g in (packet or {}).get("goals", []))
+
+
+def _named_only(packet, instruction):
+    """The packet with only the goals whose part (and the part it goes on) is of a kind the instruction names."""
+    text = str(instruction or "").lower()
+    kinds = {p.get("id"): str(p.get("catalogue") or "").split("_")[0] for p in packet.get("parts", [])}
+    named = lambda name: not name or (kinds.get(name, "") != "" and kinds[name] in text)
+    kept = [g for g in packet.get("goals", []) if named(g.get("part")) and named(g.get("on"))]
+    if len(kept) != len(packet.get("goals", [])):
+        packet = dict(packet)
+        packet["goals"] = kept
+    return packet
 
 
 def _relit(obs, way):
@@ -463,14 +479,25 @@ class RCPolicy(Policy):
             self.arm = self.motion.Arm()
             packet = self.vision.observe(obs)
         self.relit = ""
+        # the fixture does not move in a repetition: the first fit that is not flagged poor is kept for every later
+        # reading whose own fit is (see _same_fixture)
+        self.fixture_first = None
+        if packet.get("T_base_fixture") is not None and not packet.get("fixture_fit_poor"):
+            self.fixture_first = {k: packet[k] for k in ("T_base_fixture", "seats", "fixture_fit_poor") if k in packet}
         if self.reads == "see" and self.task in RELIT_TASKS and not _has_job(packet):
             for way in [w for w in str(RELIT_WAYS).split(",") if w]:
+                if time.perf_counter() - t0 > RELIT_SECONDS:
+                    break
                 try:
-                    other = self.vision.observe(_relit(obs, way))
+                    other = _named_only(self.vision.observe(_relit(obs, way)), obs.get("instruction"))
                 except Exception as exc:                      # a failed extra reading costs nothing
                     print(f"[rc] reading with the pictures changed ({way}) failed: {type(exc).__name__}: {exc}", flush=True)
                     continue
-                if _has_job(other):
+                if _has_job(other) and not other.get("unresolved"):
+                    if self.fixture_first:                    # (the bolt from these pictures, the fixture from the first ones)
+                        other = {**other, **self.fixture_first}
+                    other["survey"] = False                   # (no survey look from the pictures as they are over this reading)
+                    other.pop("survey_poses", None)
                     packet, self.relit = other, way
                     print(f"[rc] no job from the pictures as they are; read again with their brightness changed ({way})", flush=True)
                     break
@@ -495,6 +522,14 @@ class RCPolicy(Policy):
             return self.skills.run_jobs(arm, world, jobs, log=log, record=self.record)
         return self.skills.run_jobs(arm, world, jobs, log=log)
 
+    def _same_fixture(self, packet):
+        """The packet with the fixture of this repetition's first good fit when its own fit is flagged poor."""
+        keep = getattr(self, "fixture_first", None)
+        if keep and packet.get("fixture_fit_poor"):
+            print("[rc] this reading's fixture fit is poor: the fixture of the first reading is kept", flush=True)
+            return {**packet, **keep}
+        return packet
+
     def _again(self):
         """The second attempt. A fresh look from the start pose first (the routine's own last look has left the arm
         there), and what it shows is acted on: a bolt in the tray that is not the one wanted comes out, the one
@@ -504,6 +539,9 @@ class RCPolicy(Policy):
         log = lambda m: print(f"[rc] {m}", flush=True)
         skills, arm = self.skills, self.arm
         first_jobs = list(self.record.get("jobs") or [])
+        if (len(first_jobs) == 1 and first_jobs[0].get("on") and not first_jobs[0].get("seat")
+                and (first_jobs[0].get("ended") or [""])[-1] == "done"):
+            return (yield from self._washer_again(first_jobs[0]))
         if first_jobs and not skills.tray_bolt_jobs(self.world, first_jobs):
             # (a washer over a standing bolt, a hole, a pocket: nothing a second attempt does has been tried there,
             # and a fresh look reads no job from such a scene: _plan's "only bolt into the tray" would carry the
@@ -513,6 +551,7 @@ class RCPolicy(Policy):
         first_world, first_record = self.world, self.record
         in_tray = skills.believed_in_tray(first_record)
         looked = pending = False
+        done_before = len(first_jobs)                         # jobs done for a bolt for the tray so far in this repetition
         for look in range(SECOND_LOOKS):
             if self.world.step_index > skills.SECOND_LAST_STEP or self.spent > ACT_BUDGET - LOOK_RESERVE:
                 log(f"second attempt -> no fresh look: step {self.world.step_index}, time used in act {self.spent:.1f} s")
@@ -525,7 +564,7 @@ class RCPolicy(Policy):
                 break
             looked, pending = True, False
             t0 = time.perf_counter()
-            packet = self.vision.observe(_relit(seen["raw"], self.relit) if getattr(self, "relit", "") else seen["raw"])
+            packet = self._same_fixture(self.vision.observe(_relit(seen["raw"], self.relit) if getattr(self, "relit", "") else seen["raw"]))
             self.fresh = True
             jobs, world = self._plan(packet, t0)              # (the new world is self.world from here on)
             world.no_look = before.no_look
@@ -565,9 +604,15 @@ class RCPolicy(Policy):
                 if not swapped:
                     break
                 continue
+            empty = not skills.any_bolt_in_tray(world)        # (as the look saw it, before anything is taken out of it)
             jobs = yield from skills.lying_first(arm, world, jobs, log)
             if not jobs:
                 break
+            if done_before and not out and empty:
+                # a job has been done and no bolt is in the tray: the way it was taken has not worked (the routine
+                # tries the same way up to three times by itself). Another way
+                yield from skills.another_way(arm, world, jobs, log)
+            done_before += 1
             yield from skills.run_jobs(arm, world, jobs, log=log, record=self.record)
             for _ in range(2):
                 yield arm.hold(), 1.0
@@ -578,6 +623,73 @@ class RCPolicy(Policy):
         if pending or not looked:                             # no (further) look could be had: from what is believed
             text, in_tray, swapped = yield from skills.second_attempt(arm, self.world, self.record, log)
             log(text)
+        return "the second attempt is over"
+
+    def _washer_again(self, job):
+        """The second attempt after a washer job (a washer over a bolt standing on its head) that was reported done
+        while the repetition still runs. A fresh look; the bolt must still stand where it stood (else nothing can
+        count any more). The washer seen lying on the table: the job again. Not seen on the table: it sits on the
+        shank, and is pressed down with the pads either side of the shank, centred where the look sees the bolt."""
+        log = lambda m: print(f"[rc] {m}", flush=True)
+        skills, arm = self.skills, self.arm
+        first = self.world
+        base0, washer0 = first.part(job["on"]), first.part(job["part"])
+        for turn in range(2):
+            if self.world.step_index > skills.SECOND_LAST_STEP or self.spent > ACT_BUDGET - LOOK_RESERVE:
+                log(f"second attempt -> no fresh look: step {self.world.step_index}, time used in act {self.spent:.1f} s")
+                break
+            before = self.world
+            seen = yield from skills.home_look(arm, before.fixture(), None)
+            if seen is None:
+                log("second attempt -> the start pose was not reached: no fresh look")
+                break
+            t0 = time.perf_counter()
+            packet = self._same_fixture(self.vision.observe(_relit(seen["raw"], self.relit) if getattr(self, "relit", "") else seen["raw"]))
+            self.fresh = True
+            jobs, world = self._plan(packet, t0)              # (the new world is self.world from here on)
+            world.no_look = before.no_look
+            self.record = {"instruction": self.record.get("instruction")}
+            where = [(p_["id"], p_["catalogue"], [round(float(v), 3) for v in np.array(world.part(p_["id"])["T"])[:3, 3]],
+                      round(float(np.array(world.part(p_["id"])["T"])[2, 0 if str(p_["catalogue"]).startswith("bolt") else 2]), 2))
+                     for p_ in packet.get("parts", [])]
+            log(f"second attempt -> fresh look {turn + 1} at step {world.step_index} after a washer job: saw {where}; "
+                f"time used in act {self.spent:.1f} s")
+            base = None
+            for n in world.parts():                           # the bolt, where it stood
+                p_ = world.part(n)
+                if p_["shape"] == "bolt" and float(np.linalg.norm(p_["T"][:2, 3] - base0["T"][:2, 3])) < 0.03:
+                    base = n
+            if base is None or world.part(base)["T"][2, 0] > -0.9:
+                log("second attempt -> the bolt is not seen standing where it stood: nothing is tried")
+                break
+            bolt = world.part(base)
+            reach = 0.5 * float(washer0["outer_diameter"]) + 0.5 * float(bolt["across_flats"]) / 0.866 + 0.01
+            lying = [n for n in world.parts() if world.part(n)["shape"] == "washer" and abs(world.part(n)["T"][2, 2]) > 0.8
+                     and str(world.part(n).get("catalogue")) == str(washer0.get("catalogue"))
+                     and float(np.linalg.norm(world.part(n)["T"][:2, 3] - bolt["T"][:2, 3])) > reach]
+            if lying:                                         # on the table: the job again, from where it lies now
+                again = {"part": lying[0], "seat": "", "on": base, "pose": ""}
+                log(f"second attempt -> {lying[0]} lies on the table: over {base} again, at step {world.step_index}")
+                yield from skills.run_jobs(arm, world, [again], log=log, record=self.record)
+                for _ in range(2):
+                    yield arm.hold(), 1.0
+                continue
+            others = []
+            for n in world.parts():
+                if n != base:
+                    try:
+                        others += skills.part_spheres(world.part(n))
+                    except (KeyError, TypeError):
+                        pass
+            log(f"second attempt -> no {washer0.get('catalogue')} is seen on the table: taken to sit on {base}'s shank; "
+                f"pressed down, at step {world.step_index}")
+            why, above = yield from skills.press_washer(arm, world, bolt, washer0, world.fixture(), others, log)
+            if why is not None:
+                log(f"second attempt -> {why}, at step {world.step_index}")
+                break
+            log(f"second attempt -> the pads stopped {above * 1000:.1f} mm above where the washer's top belongs, at step {world.step_index}")
+            for _ in range(skills.SECOND_WAIT):
+                yield arm.hold(), 1.0
         return "the second attempt is over"
 
     def _second(self, obs):
@@ -637,6 +749,13 @@ class RCPolicy(Policy):
         world.survey_fn = getattr(self.vision, "locate_surveyed", None) if SURVEY else None
         world.step_index = getattr(getattr(self, "world", None), "step_index", 0)
         self.world = world
+        if TEST_MISS and not getattr(self, "fresh", False):   # TEST ONLY: the first routine works with wrong places
+            for part in packet.get("parts", []):
+                if str(part.get("catalogue") or "").startswith("bolt"):
+                    T = np.array(world.part(part["id"])["T"], float)
+                    T[0, 3] += TEST_MISS
+                    world.set_pose(part["id"], T)
+            print(f"[rc] TEST: every bolt taken to be {TEST_MISS * 1000:.0f} mm from where it was seen", flush=True)
         goals = packet.get("goals", [])
         # one job per goal, in the order perception read from the instruction: a part into a seat, optionally "on"
         # another part (a bolt through a washer, a washer over a standing bolt) or in a required pose (standing)
