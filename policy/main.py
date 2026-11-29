@@ -62,7 +62,7 @@ STAND_ALWAYS = os.environ.get("RC_STAND_ALWAYS", "0") == "1"     # every bolt fo
 # and in which a repetition that gave no job at all stands the only bolt on the table in the tray. One repetition
 # of this task has scored nothing in every run; a bolt standing in the tray also counts where it was only asked
 # into the tray, so the precaution costs a few steps at most.
-STAND_TASKS = {t for t in os.environ.get("RC_STAND_TASKS", "").split(",") if t}      # (none: not judged yet)
+STAND_TASKS = {t for t in os.environ.get("RC_STAND_TASKS", "2").split(",") if t}
 # Tasks in which a job that has FAILED its first way is tried a second way (policy/ctl/skills.py CAREFUL), and in
 # which a repetition that gave no job at all stands the only bolt seen in the tray. Nothing changes in a repetition
 # that goes well the first way.
