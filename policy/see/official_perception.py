@@ -148,8 +148,13 @@ class OfficialPerception:
             cameras.append(estimated if estimated is not None else nominal)
         goal_cameras=[goal_camera,*cameras[1:]]
         if perf_counter()>=deadline:return exhausted()
-        masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
-        goal_masks=[self.masks.predict(image,work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
+        def balanced(image):
+            """Grey-world white balance before the pixel classifier, which loses parts under warm light."""
+            if os.environ.get("RC_WB","1")!="1":return image
+            f=image.astype(np.float32);m=f.reshape(-1,3).mean(0)
+            return np.clip(f*(m.mean()/np.maximum(m,1.)),0,255).astype(np.uint8)
+        masks=[self.masks.predict(balanced(image),work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
+        goal_masks=[self.masks.predict(balanced(image),work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
         lists=component_lists(masks,cameras,self.fixture)
         self._masks=masks
         if self.hints is not None:
