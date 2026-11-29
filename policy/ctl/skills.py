@@ -516,6 +516,11 @@ PICK_SHORT_BACK = {"bolt on its head": 0.004, "bolt leaning": 0.001}
 # Set by the entry point for the repetitions of the tasks in RC_CAREFUL_TASKS: second ways of doing a job, taken
 # only after the first way has failed there (a failure in such a task scores nothing, so they cannot cost points).
 CAREFUL = False
+# A washer whose bore is within this of its standing bolt's shank is pressed flat onto the bolt's head after it has
+# been let go (0: never). Carried down the shank with a sideways error larger than its play it is squeezed against
+# the shank and wedges part-way up when the pads open: M16 washer on the M16 bolt, 5 of 32 starts.
+TAMP_PLAY = float(os.environ.get("RC_TAMP_PLAY", "0.0015"))
+TAMP_STEPS = int(os.environ.get("RC_TAMP_STEPS", "10"))
 CAREFUL_SHORT = {"bolt on its head": 0.016, "bolt leaning": 0.009}      # held back within this of the grasp: close there
 CAREFUL_SHORT_SMALL = 0.004                                             # a leaning M16 (its shank already sits far out along the pads)
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
@@ -1952,6 +1957,31 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
             break
     for _ in range(after):
         yield arm.hold(), g.open
+    if (TAMP_PLAY > 0.0 and seat["kind"] == "on_bolt" and part["shape"] == "washer"
+            and float(part.get("hole") or 1.0) - float(seat.get("diameter") or 0.0) < TAMP_PLAY):
+        shank, rim = float(seat["diameter"]), float(part["outer_diameter"])
+        shut = kin.command_for_gap(0.5 * (shank + rim))             # pads on the washer's ring, clear of the shank
+        q_up = raised(arm.target, 0.5 * rim * 0.75 + part["thickness"] + 0.004)   # above a washer wedged at its steepest
+        q_dn = None
+        if q_up is not None:
+            T_dn = kin.palm(q_up).copy()
+            T_dn[2, 3] += seat["top_z"] + part["thickness"] + 0.0005 - pads_lowest(T_dn, shut)
+            q_dn, found = kin.ik(T_dn, q_up)
+            q_dn = q_dn if found else None
+        if q_dn is not None and kin.safety_margin(q_dn)[0] > 0.02:
+            yield from move(arm, q_up, g.open, tol=0.004, max_steps=15)
+            last = None
+            for _ in range(12):
+                obs = yield arm.hold(), shut
+                if last is not None and abs(obs["gripper"] - last) < 0.004:
+                    break
+                last = obs["gripper"]
+            for _ in range(TAMP_STEPS):                               # down onto it, slowly; the servo's own give sets the push
+                yield arm.toward(q_dn, 0.25), shut
+            for _ in range(2):
+                yield arm.hold(), shut
+            yield from move(arm, q_up, shut, tol=0.006, max_steps=15)
+            log(f"washer pressed down onto the bolt's head at step {step()}")
     g.q_retreat = q_over
     if tray:
         # straight up, until the pads are 3 cm above the top of what was just put down (a standing bolt is tall)
