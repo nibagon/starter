@@ -541,6 +541,7 @@ LEAN_OUT_SMALL = float(os.environ.get("RC_LEAN_OUT_SMALL", "0.018"))   # a leani
 # the M16, whose shorter shank leaves a turned finger no room between wall and table)
 HEAD_NEAR = float(os.environ.get("RC_HEAD_NEAR", "0.0"))        # a standing bolt nearer the block than this is taken with the fingers along the block's face (0: never)
 LEAN_TURN_FROM = float(os.environ.get("RC_LEAN_TURN_FROM", "0.020"))
+REACH_TURN = os.environ.get("RC_REACH_TURN", "1") == "1"   # (CAREFUL) a leaning bolt out of reach square to the wall is taken turned about itself
 LEAN_TURN_RETRY = os.environ.get("RC_LEAN_TURN_RETRY", "1") == "1"   # after a stopped pick of a leaning bolt, the next try is with the hand turned
 LEAN_TURN_BELOW = float(os.environ.get("RC_LEAN_TURN_BELOW", "-0.025"))   # (modelled overlap of the square approach with a neighbour: stopped at -31, -31, -47 and -43 mm, passed at -17)
 # CAREFUL only. A lying bolt to be stood whose best way by the tip has less modelled room than this is moved to an open
@@ -2510,6 +2511,34 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
         if other is not None:
             log(f"{name}: the hand was stopped on its way to the bolt; once more with the fingers along the block's face, at step {world.step()}")
             g, part = other
+            hand[0] = g.open
+            status = yield from pick(arm, g, log, world.step, fixture, None, others, None, home_first=True)
+    if (CAREFUL and REACH_TURN and status == "failed: the grasp is out of reach" and g.kind == "bolt leaning"
+            and not job.get("reach_turned")):
+        # nothing has been touched: the same bolt with the hand turned about it, the way with the most room that
+        # the arm can reach (pick()'s own test: the body 3 mm clear at the grasp and at the stand-off)
+        job["reach_turned"] = True
+        best = None
+        for deg in (-25.0, 25.0, -45.0, 45.0, -65.0, 65.0):
+            described = {**part, "turn": math.radians(deg)}
+            try:
+                other = plan_grasp(described, seat, job.get("pose") or "", fixture)
+            except (NotImplementedError, KeyError):
+                continue
+            room = _within_reach(other, fixture)
+            if room is None:
+                continue
+            q_ = solve(other.T_pick, kin.HOME_Q, other.flip_ok)
+            if q_ is not None and others:
+                room = min(room, clear.clearance(q_, fixture, command=other.open, others=others)[0])
+            if best is None or room > best[0]:
+                best = (room, other, described, deg)
+            if room > 0.010:                                  # room enough: no need to ask about the steeper turns
+                break
+        if best is not None:
+            log(f"{name}: out of reach with the hand square to the wall; taken with the hand turned {best[3]:+.0f} deg about the bolt "
+                f"(room {best[0] * 1000:.0f} mm), at step {world.step()}")
+            g, part = best[1], best[2]
             hand[0] = g.open
             status = yield from pick(arm, g, log, world.step, fixture, None, others, None, home_first=True)
     if status and g.kind == "bolt leaning" and "could not get to the part" in status and LEAN_TURN_RETRY:
