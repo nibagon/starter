@@ -1,0 +1,184 @@
+# Leaning bolts whose grasp the controller refuses at planning (true poses, no pictures).
+# pack packs/fix_check (the same tasks as packs/wa_stand), --profile eval, the engine's own draw (clutter and all), seeds 0-1999 per task.
+# task seed | fixture x y yaw_deg (offset from nominal: dx cm, dy cm, dyaw deg) | bolt x y (base frame), place along the face mm (-78..+78), tilt deg | what refuses it | region
+wa_f_stand_m16_leaning 59 | 0.5992 0.0604 -55.1 (+0.5, +5.1, +34.9) | 0.7565 -0.0093, +89 mm, 30.8 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 106 | 0.6325 -0.0399 -59.3 (+3.8, -4.9, +30.7) | 0.7681 -0.1317, +70 mm, 33.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 174 | 0.6347 0.0069 -58.7 (+4.1, -0.2, +31.3) | 0.7739 -0.0822, +72 mm, 34.2 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 280 | 0.6179 0.0010 -56.5 (+2.4, -0.8, +33.5) | 0.7639 -0.0791, +78 mm, 31.2 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 312 | 0.6345 -0.0171 -62.5 (+4.1, -2.6, +27.5) | 0.7703 -0.1139, +76 mm, 34.3 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 368 | 0.6480 0.0678 -57.5 (+5.4, +5.9, +32.5) | 0.7862 -0.0197, +70 mm, 32.9 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 422 | 0.6479 0.0520 -56.9 (+5.4, +4.3, +33.1) | 0.8026 -0.0243, +88 mm, 34.2 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 430 | 0.6517 -0.0435 -96.8 (+5.8, -5.3, -6.8) | 0.7207 -0.1998, +87 mm, 30.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m16_leaning 468 | 0.6472 -0.0370 -64.4 (+5.3, -4.6, +25.6) | 0.7843 -0.1346, +82 mm, 30.9 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 581 | 0.6537 -0.0344 -58.6 (+6.0, -4.3, +31.4) | 0.7437 -0.1521, +15 mm, 31.3 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 627 | 0.5971 -0.0356 -58.4 (+0.3, -4.5, +31.6) | 0.7490 -0.1157, +87 mm, 32.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 732 | 0.6375 -0.0265 -63.8 (+4.4, -3.5, +26.2) | 0.7789 -0.1209, +85 mm, 30.4 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 741 | 0.6234 0.0253 -56.9 (+2.9, +1.6, +33.1) | 0.7678 -0.0578, +76 mm, 34.1 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 748 | 0.6405 0.0031 -57.0 (+4.7, -0.6, +33.0) | 0.7240 -0.1186, +4 mm, 31.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 831 | 0.6503 0.0104 -55.4 (+5.6, +0.1, +34.6) | 0.7518 -0.0991, +21 mm, 32.5 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 864 | 0.6468 -0.0450 -56.3 (+5.3, -5.4, +33.7) | 0.7351 -0.1643, +7 mm, 33.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 867 | 0.6149 -0.0478 -94.3 (+2.1, -5.7, -4.3) | 0.6854 -0.2008, +82 mm, 30.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m16_leaning 979 | 0.6112 -0.0047 -58.5 (+1.7, -1.4, +31.5) | 0.7428 -0.0975, +64 mm, 32.5 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1071 | 0.6404 0.0304 -57.2 (+4.6, +2.1, +32.8) | 0.7958 -0.0453, +89 mm, 32.5 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1129 | 0.6413 -0.0122 -58.2 (+4.7, -2.1, +31.8) | 0.7540 -0.1170, +41 mm, 34.0 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1183 | 0.5866 -0.0141 -57.1 (-0.7, -2.3, +32.9) | 0.7351 -0.0952, +81 mm, 35.1 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1277 | 0.6529 0.0096 -65.7 (+5.9, +0.1, +24.3) | 0.7838 -0.0939, +77 mm, 33.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1302 | 0.6194 0.0488 -56.6 (+2.5, +4.0, +33.4) | 0.7286 -0.0555, +34 mm, 30.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1584 | 0.6511 0.0488 -59.2 (+5.7, +4.0, +30.8) | 0.7355 -0.0722, +10 mm, 30.5 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1613 | 0.6401 -0.0490 -59.4 (+4.6, -5.8, +30.6) | 0.7525 -0.1544, +43 mm, 32.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1615 | 0.6033 0.0675 -57.2 (+0.9, +5.9, +32.8) | 0.7518 -0.0117, +82 mm, 30.4 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1733 | 0.6534 0.0452 -61.2 (+5.9, +3.6, +28.8) | 0.7576 -0.0653, +38 mm, 30.5 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1933 | 0.5750 0.0032 -55.6 (-1.9, -0.6, +34.4) | 0.7281 -0.0719, +84 mm, 34.3 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m16_leaning 1951 | 0.6433 0.0510 -55.4 (+4.9, +4.2, +34.6) | 0.7561 -0.0501, +36 mm, 30.8 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 59 | 0.5992 0.0604 -55.1 (+0.5, +5.1, +34.9) | 0.7570 -0.0219, +82 mm, 32.2 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 106 | 0.6325 -0.0399 -59.3 (+3.8, -4.9, +30.7) | 0.7691 -0.1438, +64 mm, 34.9 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 174 | 0.6347 0.0069 -58.7 (+4.1, -0.2, +31.3) | 0.7749 -0.0945, +67 mm, 35.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 280 | 0.6179 0.0010 -56.5 (+2.4, -0.8, +33.5) | 0.7649 -0.0912, +72 mm, 32.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 312 | 0.6345 -0.0171 -62.5 (+4.1, -2.6, +27.5) | 0.7703 -0.1263, +70 mm, 35.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 368 | 0.6480 0.0678 -57.5 (+5.4, +5.9, +32.5) | 0.7875 -0.0317, +64 mm, 34.3 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 422 | 0.6479 0.0520 -56.9 (+5.4, +4.3, +33.1) | 0.8031 -0.0372, +81 mm, 35.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 430 | 0.6517 -0.0435 -96.8 (+5.8, -5.3, -6.8) | 0.7129 -0.2094, +80 mm, 31.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m24_leaning 468 | 0.6472 -0.0370 -64.4 (+5.3, -4.6, +25.6) | 0.7833 -0.1469, +75 mm, 32.3 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 581 | 0.6537 -0.0344 -58.6 (+6.0, -4.3, +31.4) | 0.7483 -0.1618, +14 mm, 32.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 627 | 0.5971 -0.0356 -58.4 (+0.3, -4.5, +31.6) | 0.7490 -0.1284, +81 mm, 34.0 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 732 | 0.6375 -0.0265 -63.8 (+4.4, -3.5, +26.2) | 0.7777 -0.1332, +79 mm, 31.8 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 741 | 0.6234 0.0253 -56.9 (+2.9, +1.6, +33.1) | 0.7690 -0.0702, +70 mm, 35.5 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 748 | 0.6405 0.0031 -57.0 (+4.7, -0.6, +33.0) | 0.7296 -0.1277, +3 mm, 33.1 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 831 | 0.6503 0.0104 -55.4 (+5.6, +0.1, +34.6) | 0.7566 -0.1089, +20 mm, 33.9 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 864 | 0.6468 -0.0450 -56.3 (+5.3, -5.4, +33.7) | 0.7407 -0.1737, +7 mm, 35.0 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 867 | 0.6149 -0.0478 -94.3 (+2.1, -5.7, -4.3) | 0.6784 -0.2109, +76 mm, 32.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m24_leaning 933 | 0.6174 -0.0486 -86.7 (+2.3, -5.8, +3.3) | 0.5759 -0.2091, -51 mm, 32.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m24_leaning 979 | 0.6112 -0.0047 -58.5 (+1.7, -1.4, +31.5) | 0.7443 -0.1092, +59 mm, 33.8 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1071 | 0.6404 0.0304 -57.2 (+4.6, +2.1, +32.8) | 0.7959 -0.0580, +83 mm, 33.9 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1129 | 0.6413 -0.0122 -58.2 (+4.7, -2.1, +31.8) | 0.7572 -0.1279, +38 mm, 35.4 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1277 | 0.6529 0.0096 -65.7 (+5.9, +0.1, +24.3) | 0.7830 -0.1063, +71 mm, 35.0 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1302 | 0.6194 0.0488 -56.6 (+2.5, +4.0, +33.4) | 0.7323 -0.0657, +31 mm, 32.0 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1584 | 0.6511 0.0488 -59.2 (+5.7, +4.0, +30.8) | 0.7402 -0.0817, +10 mm, 31.9 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1613 | 0.6401 -0.0490 -59.4 (+4.6, -5.8, +30.6) | 0.7551 -0.1654, +40 mm, 34.0 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1615 | 0.6033 0.0675 -57.2 (+0.9, +5.9, +32.8) | 0.7523 -0.0239, +76 mm, 31.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1733 | 0.6534 0.0452 -61.2 (+5.9, +3.6, +28.8) | 0.7601 -0.0760, +35 mm, 31.8 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1933 | 0.5750 0.0032 -55.6 (-1.9, -0.6, +34.4) | 0.7291 -0.0846, +77 mm, 35.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m24_leaning 1951 | 0.6433 0.0510 -55.4 (+4.9, +4.2, +34.6) | 0.7598 -0.0603, +33 mm, 32.2 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 45 | 0.5498 -0.0403 -80.0 (-4.4, -4.9, +10.0) | 0.5114 -0.2171, -69 mm, 29.6 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 59 | 0.5992 0.0604 -55.1 (+0.5, +5.1, +34.9) | 0.7580 -0.0331, +77 mm, 29.8 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 70 | 0.5955 0.0434 -55.3 (+0.1, +3.4, +34.7) | 0.7179 -0.0754, +33 mm, 29.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 73 | 0.5432 -0.0352 -90.1 (-5.1, -4.4, -0.1) | 0.4804 -0.2027, -62 mm, 30.0 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 106 | 0.6325 -0.0399 -59.3 (+3.8, -4.9, +30.7) | 0.7706 -0.1551, +60 mm, 32.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 107 | 0.5360 -0.0509 -101.2 (-5.8, -6.0, -11.2) | 0.5734 -0.2307, +72 mm, 32.0 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 113 | 0.6387 -0.0364 -100.8 (+4.5, -4.5, -10.8) | 0.6773 -0.2142, +71 mm, 29.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 133 | 0.5635 -0.0382 -89.0 (-3.1, -4.7, +1.0) | 0.4883 -0.2090, -78 mm, 32.5 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 138 | 0.5708 -0.0435 -96.6 (-2.3, -5.2, -6.6) | 0.5967 -0.2172, +46 mm, 32.6 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 150 | 0.6454 -0.0458 -87.3 (+5.1, -5.5, +2.7) | 0.5905 -0.2162, -63 mm, 30.0 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 164 | 0.5696 -0.0382 -88.0 (-2.4, -4.7, +2.0) | 0.5279 -0.2085, -48 mm, 31.6 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 167 | 0.6469 -0.0416 -96.1 (+5.3, -5.1, -6.1) | 0.6302 -0.2087, +1 mm, 30.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 170 | 0.6193 -0.0433 -86.6 (+2.5, -5.2, +3.4) | 0.6971 -0.2076, +68 mm, 31.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 174 | 0.6347 0.0069 -58.7 (+4.1, -0.2, +31.3) | 0.7765 -0.1060, +62 mm, 33.3 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 175 | 0.6352 -0.0486 -87.5 (+4.1, -5.8, +2.5) | 0.6195 -0.2187, -23 mm, 32.1 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 194 | 0.5482 -0.0463 -91.3 (-4.6, -5.5, -1.3) | 0.5432 -0.2159, -1 mm, 32.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 196 | 0.5904 -0.0482 -90.1 (-0.4, -5.7, -0.1) | 0.5765 -0.2174, -14 mm, 32.1 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 225 | 0.5463 -0.0419 -94.6 (-4.8, -5.1, -4.6) | 0.5039 -0.2085, -29 mm, 32.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 253 | 0.5866 -0.0489 -89.9 (-0.7, -5.8, +0.1) | 0.5605 -0.2197, -26 mm, 34.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 280 | 0.6179 0.0010 -56.5 (+2.4, -0.8, +33.5) | 0.7662 -0.1022, +67 mm, 30.3 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 287 | 0.5670 -0.0494 -104.0 (-2.7, -5.8, -14.0) | 0.5530 -0.2197, +28 mm, 31.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 296 | 0.5695 -0.0451 -88.6 (-2.5, -5.4, +1.4) | 0.4984 -0.2148, -75 mm, 30.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 312 | 0.6345 -0.0171 -62.5 (+4.1, -2.6, +27.5) | 0.7709 -0.1379, +65 mm, 33.3 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 335 | 0.6209 -0.0441 -99.0 (+2.7, -5.3, -9.0) | 0.6399 -0.2188, +46 mm, 32.6 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 337 | 0.5355 -0.0429 -79.7 (-5.8, -5.2, +10.3) | 0.5042 -0.2214, -63 mm, 33.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 343 | 0.5913 -0.0366 -93.1 (-0.3, -4.6, -3.1) | 0.6423 -0.2086, +60 mm, 31.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 347 | 0.6114 -0.0307 -96.2 (+1.7, -4.0, -6.2) | 0.6574 -0.2042, +64 mm, 29.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 368 | 0.6480 0.0678 -57.5 (+5.4, +5.9, +32.5) | 0.7893 -0.0427, +60 mm, 31.9 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 383 | 0.5999 -0.0298 -97.6 (+0.6, -3.9, -7.6) | 0.6254 -0.2024, +48 mm, 30.1 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 386 | 0.6116 -0.0366 -82.0 (+1.8, -4.6, +8.0) | 0.6318 -0.2033, -3 mm, 30.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 422 | 0.6479 0.0520 -56.9 (+5.4, +4.3, +33.1) | 0.8042 -0.0491, +76 mm, 33.3 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 430 | 0.6517 -0.0435 -96.8 (+5.8, -5.3, -6.8) | 0.7063 -0.2184, +75 mm, 29.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 432 | 0.6498 -0.0442 -78.6 (+5.6, -5.3, +11.4) | 0.6557 -0.2148, -28 mm, 31.0 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 448 | 0.6258 -0.0369 -90.7 (+3.2, -4.6, -0.7) | 0.6602 -0.2046, +36 mm, 29.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 457 | 0.5976 -0.0390 -79.1 (+0.4, -4.8, +10.9) | 0.5851 -0.2119, -45 mm, 29.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 463 | 0.5874 -0.0420 -95.4 (-0.7, -5.1, -5.4) | 0.5538 -0.2072, -18 mm, 29.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 468 | 0.6472 -0.0370 -64.4 (+5.3, -4.6, +25.6) | 0.7829 -0.1579, +70 mm, 29.9 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 502 | 0.6257 -0.0471 -75.8 (+3.2, -5.6, +14.2) | 0.6195 -0.2245, -50 mm, 33.8 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 544 | 0.5582 -0.0504 -90.2 (-3.6, -5.9, -0.2) | 0.5363 -0.2209, -21 mm, 33.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 557 | 0.6233 -0.0478 -94.2 (+2.9, -5.7, -4.2) | 0.6065 -0.2157, -4 mm, 31.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 563 | 0.6383 -0.0372 -93.1 (+4.4, -4.6, -3.1) | 0.6299 -0.2041, +0 mm, 29.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 581 | 0.6537 -0.0344 -58.6 (+6.0, -4.3, +31.4) | 0.7526 -0.1708, +13 mm, 30.4 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 595 | 0.5643 -0.0432 -98.9 (-3.0, -5.2, -8.9) | 0.5778 -0.2175, +40 mm, 33.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 604 | 0.5492 -0.0425 -88.7 (-4.5, -5.1, +1.3) | 0.4965 -0.2141, -57 mm, 33.6 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 627 | 0.5971 -0.0356 -58.4 (+0.3, -4.5, +31.6) | 0.7496 -0.1400, +75 mm, 31.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 682 | 0.5867 -0.0474 -92.7 (-0.7, -5.6, -2.7) | 0.6435 -0.2203, +65 mm, 33.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 717 | 0.5752 -0.0453 -96.4 (-1.9, -5.4, -6.4) | 0.5732 -0.2167, +17 mm, 33.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 732 | 0.6375 -0.0265 -63.8 (+4.4, -3.5, +26.2) | 0.7771 -0.1442, +73 mm, 29.5 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 741 | 0.6234 0.0253 -56.9 (+2.9, +1.6, +33.1) | 0.7707 -0.0816, +65 mm, 33.1 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 748 | 0.6405 0.0031 -57.0 (+4.7, -0.6, +33.0) | 0.7349 -0.1362, +3 mm, 30.8 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 771 | 0.5432 -0.0499 -85.9 (-5.1, -5.9, +4.1) | 0.5937 -0.2161, +38 mm, 32.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 790 | 0.6353 -0.0424 -87.0 (+4.1, -5.1, +3.0) | 0.5661 -0.2140, -78 mm, 30.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 795 | 0.5716 -0.0291 -92.2 (-2.2, -3.8, -2.2) | 0.5810 -0.1968, +16 mm, 29.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 804 | 0.5432 -0.0420 -88.7 (-5.1, -5.1, +1.3) | 0.6014 -0.2091, +54 mm, 30.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 831 | 0.6503 0.0104 -55.4 (+5.6, +0.1, +34.6) | 0.7613 -0.1181, +18 mm, 31.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 849 | 0.6519 -0.0440 -94.9 (+5.8, -5.3, -4.9) | 0.6258 -0.2115, -12 mm, 31.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 856 | 0.5367 -0.0440 -73.8 (-5.7, -5.3, +16.2) | 0.5165 -0.2263, -70 mm, 32.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 861 | 0.5845 -0.0495 -78.2 (-1.0, -5.8, +11.8) | 0.6039 -0.2176, -15 mm, 31.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 864 | 0.6468 -0.0450 -56.3 (+5.3, -5.4, +33.7) | 0.7461 -0.1826, +6 mm, 32.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 867 | 0.6149 -0.0478 -94.3 (+2.1, -5.7, -4.3) | 0.6725 -0.2202, +70 mm, 29.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 881 | 0.6280 0.0103 -59.6 (+3.4, +0.1, +30.4) | 0.7419 -0.1182, +33 mm, 31.1 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 885 | 0.5834 -0.0479 -96.0 (-1.1, -5.7, -6.0) | 0.5373 -0.2123, -29 mm, 30.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 900 | 0.6332 -0.0391 -101.6 (+3.9, -4.8, -11.6) | 0.6718 -0.2197, +74 mm, 32.0 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 903 | 0.5877 0.0094 -57.3 (-0.6, +0.0, +32.7) | 0.7295 -0.1005, +60 mm, 32.0 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 933 | 0.6174 -0.0486 -86.7 (+2.3, -5.8, +3.3) | 0.5799 -0.2187, -47 mm, 30.0 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 949 | 0.5887 -0.0487 -88.5 (-0.5, -5.8, +1.5) | 0.5963 -0.2169, +3 mm, 31.0 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 979 | 0.6112 -0.0047 -58.5 (+1.7, -1.4, +31.5) | 0.7462 -0.1200, +55 mm, 31.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1042 | 0.5778 -0.0324 -101.2 (-1.6, -4.1, -11.2) | 0.6084 -0.2095, +65 mm, 30.0 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1043 | 0.6416 -0.0315 -94.5 (+4.8, -4.0, -4.5) | 0.6577 -0.2005, +29 mm, 29.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1055 | 0.6243 -0.0496 -99.7 (+3.0, -5.9, -9.7) | 0.6459 -0.2243, +51 mm, 31.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1070 | 0.5829 -0.0349 -95.3 (-1.1, -4.4, -5.3) | 0.6067 -0.2067, +40 mm, 31.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1071 | 0.6404 0.0304 -57.2 (+4.6, +2.1, +32.8) | 0.7967 -0.0697, +77 mm, 31.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1084 | 0.6210 -0.0494 -74.2 (+2.7, -5.8, +15.8) | 0.6507 -0.2154, -17 mm, 30.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1113 | 0.6538 -0.0465 -68.7 (+6.0, -5.5, +21.3) | 0.6607 -0.2233, -58 mm, 29.5 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1129 | 0.6413 -0.0122 -58.2 (+4.7, -2.1, +31.8) | 0.7605 -0.1383, +35 mm, 33.0 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1144 | 0.6381 -0.0503 -87.9 (+4.4, -5.9, +2.1) | 0.7065 -0.2169, +62 mm, 31.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1154 | 0.5387 -0.0424 -106.1 (-5.5, -5.1, -16.1) | 0.5618 -0.2247, +73 mm, 31.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1158 | 0.5449 -0.0424 -95.3 (-4.9, -5.1, -5.3) | 0.4843 -0.2058, -45 mm, 30.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1165 | 0.5344 -0.0436 -110.4 (-6.0, -5.3, -20.4) | 0.5424 -0.2261, +71 mm, 30.6 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1183 | 0.5866 -0.0141 -57.1 (-0.7, -2.3, +32.9) | 0.7376 -0.1198, +69 mm, 34.2 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1201 | 0.6306 -0.0505 -93.7 (+3.7, -6.0, -3.7) | 0.5733 -0.2166, -46 mm, 32.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1262 | 0.6523 -0.0451 -104.3 (+5.8, -5.4, -14.3) | 0.6757 -0.2262, +67 mm, 32.8 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1266 | 0.5983 -0.0356 -94.8 (+0.4, -4.5, -4.8) | 0.6143 -0.2062, +30 mm, 31.5 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1271 | 0.6530 0.0496 -56.8 (+5.9, +4.1, +33.2) | 0.7283 -0.1015, -20 mm, 30.0 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1276 | 0.6276 -0.0477 -72.3 (+3.4, -5.7, +17.7) | 0.6224 -0.2252, -59 mm, 29.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1277 | 0.6529 0.0096 -65.7 (+5.9, +0.1, +24.3) | 0.7829 -0.1178, +66 mm, 32.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1284 | 0.6525 -0.0434 -83.6 (+5.9, -5.2, +6.4) | 0.6242 -0.2174, -48 mm, 32.8 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1302 | 0.6194 0.0488 -56.6 (+2.5, +4.0, +33.4) | 0.7359 -0.0750, +29 mm, 29.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1319 | 0.6253 -0.0463 -95.0 (+3.1, -5.5, -5.0) | 0.5750 -0.2103, -36 mm, 30.1 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1341 | 0.5939 -0.0421 -99.0 (-0.0, -5.1, -9.0) | 0.6347 -0.2196, +68 mm, 31.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1378 | 0.5868 -0.0386 -106.8 (-0.7, -4.8, -16.8) | 0.6088 -0.2217, +74 mm, 31.8 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1444 | 0.6200 -0.0509 -94.6 (+2.6, -6.0, -4.6) | 0.5588 -0.2156, -48 mm, 31.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1448 | 0.6384 -0.0168 -63.5 (+4.4, -2.6, +26.5) | 0.7633 -0.1438, +55 mm, 32.2 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1482 | 0.6282 -0.0410 -94.8 (+3.4, -5.0, -4.8) | 0.6548 -0.2120, +41 mm, 30.8 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1510 | 0.5982 -0.0437 -85.1 (+0.4, -5.3, +4.9) | 0.5361 -0.2171, -77 mm, 29.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1548 | 0.5623 -0.0386 -86.6 (-3.2, -4.8, +3.4) | 0.5849 -0.2049, +13 mm, 29.5 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1577 | 0.5352 -0.0486 -85.7 (-5.9, -5.8, +4.3) | 0.6250 -0.2104, +78 mm, 30.5 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1584 | 0.6511 0.0488 -59.2 (+5.7, +4.0, +30.8) | 0.7446 -0.0903, +9 mm, 29.6 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1588 | 0.5702 -0.0388 -87.6 (-2.4, -4.8, +2.4) | 0.5220 -0.2089, -55 mm, 30.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1613 | 0.6401 -0.0490 -59.4 (+4.6, -5.8, +30.6) | 0.7580 -0.1755, +37 mm, 31.7 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1615 | 0.6033 0.0675 -57.2 (+0.9, +5.9, +32.8) | 0.7532 -0.0349, +70 mm, 29.4 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1631 | 0.6136 -0.0325 -79.1 (+2.0, -4.2, +10.9) | 0.5882 -0.2087, -58 mm, 30.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1707 | 0.5773 -0.0414 -79.4 (-1.7, -5.0, +10.6) | 0.5453 -0.2200, -64 mm, 32.7 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1722 | 0.5718 -0.0316 -91.5 (-2.2, -4.1, -1.5) | 0.6129 -0.2006, +46 mm, 30.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1733 | 0.6534 0.0452 -61.2 (+5.9, +3.6, +28.8) | 0.7627 -0.0856, +33 mm, 29.5 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1743 | 0.5827 -0.0508 -86.8 (-1.1, -6.0, +3.2) | 0.6331 -0.2187, +41 mm, 33.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1765 | 0.5468 -0.0275 -78.4 (-4.7, -3.6, +11.6) | 0.5049 -0.2066, -77 mm, 29.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1771 | 0.6248 -0.0400 -88.8 (+3.1, -4.9, +1.2) | 0.6646 -0.2070, +36 mm, 30.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1796 | 0.5381 -0.0472 -91.8 (-5.6, -5.6, -1.8) | 0.5616 -0.2187, +29 mm, 34.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1809 | 0.5468 -0.0434 -92.8 (-4.7, -5.2, -2.8) | 0.5109 -0.2121, -28 mm, 33.5 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1815 | 0.6045 -0.0379 -85.1 (+1.0, -4.7, +4.9) | 0.6030 -0.2080, -16 mm, 32.2 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1844 | 0.5670 -0.0491 -99.1 (-2.7, -5.8, -9.1) | 0.5853 -0.2229, +46 mm, 31.4 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1846 | 0.6318 -0.0478 -100.8 (+3.8, -5.7, -10.8) | 0.6142 -0.2166, +14 mm, 31.8 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1881 | 0.5789 -0.0418 -93.0 (-1.5, -5.1, -3.0) | 0.6418 -0.2128, +72 mm, 29.9 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1897 | 0.5973 -0.0419 -79.3 (+0.3, -5.1, +10.7) | 0.5566 -0.2214, -73 mm, 31.6 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1900 | 0.6332 -0.0451 -89.8 (+3.9, -5.4, +0.2) | 0.6062 -0.2144, -28 mm, 32.0 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1933 | 0.5750 0.0032 -55.6 (-1.9, -0.6, +34.4) | 0.7307 -0.0964, +72 mm, 33.4 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1934 | 0.6030 -0.0395 -88.8 (+0.9, -4.8, +1.2) | 0.5569 -0.2088, -50 mm, 30.8 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1936 | 0.6129 -0.0418 -75.4 (+1.9, -5.1, +14.6) | 0.6160 -0.2145, -41 mm, 30.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1945 | 0.6468 0.0163 -56.8 (+5.3, +0.7, +33.2) | 0.7248 -0.1329, -16 mm, 29.8 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1951 | 0.6433 0.0510 -55.4 (+4.9, +4.2, +34.6) | 0.7635 -0.0696, +30 mm, 29.8 | failed: the grasp is out of reach at step 0 | B: fixture turned +, the bolt beyond x 0.70
+wa_f_stand_m30_leaning 1980 | 0.6349 -0.0380 -97.8 (+4.1, -4.7, -7.8) | 0.6784 -0.2143, +67 mm, 31.6 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19
+wa_f_stand_m30_leaning 1991 | 0.5855 -0.0369 -103.5 (-0.9, -4.6, -13.5) | 0.6021 -0.2136, +57 mm, 30.3 | failed: the grasp is out of reach at step 0 | A: fixture toward -y, the bolt at y < -0.19

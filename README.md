@@ -53,6 +53,44 @@ read).
 | `ws_clutter` | 6 | One bolt to stand (three sizes, lying or leaning) with a profile at the bounds and a clutter pool of washers M12-M33 and nuts M16-M36. |
 | `ws_washer` | 8 | A washer over a standing bolt with that profile; in half the tasks two washers of other sizes are in the clutter pool. |
 
+## Checking a build against the two cases
+
+`packs/fix_check` holds the four tasks the two cases were found on (the same task files and wide profile as in
+`packs/wa_stand`: load one folder or the other, not both in one process), and `tools/v3/fix_check_seeds.txt` holds
+the seeds, one line per task, ready to paste after `--seeds`. Play them under the profile `eval`:
+
+```
+python tools/sweep_pictures.py --pack packs/fix_check --match "wa_f_stand_m30_leaning$" --seeds 45,59,70 --profile eval --max_steps 1200 --out runs.jsonl
+```
+
+(`sweep_pictures.py` runs our policy; wire in your own as described under "The scripts". A build that branches on
+`task_id` has to treat these task ids as it treats the task it is meant for: ours reads the ids from the
+environment variables `RC_CAREFUL_TASKS`, `RC_STAND_TASKS`, `RC_SECOND_TASKS`, `RC_RELIT_TASKS`, `RC_SPLIT_TASKS`
+and `RC_TIP_CHECK=1`.)
+
+| Seeds | Without the fix | With it (our build `tryout` at 41a84b8) |
+|---|---|---|
+| Leaning M30x100, 123 seeds (`wa_f_stand_m30_leaning`) | every one: "failed: the grasp is out of reach at step 0", nothing moves, 0.0 | 118 completed with true part poses (mean of the completed 102); from pictures, on the 23 such starts of `ws_clutter`: 23 of 23 |
+| Leaning M24x70, 29 seeds | 0.0 | 27 completed |
+| Leaning M16x50, 29 seeds | 0.0 | 1 completed: not solved yet for the small bolt |
+| Lying M30x100, seed 12 | bolt not reported, nothing moves, 0.0 | completed (98) |
+| Lying M30x100, seeds 9, 66, 192, 215, 495, 557 | read end for end, stood on its tip, about 3 points | all completed (98-106) |
+
+Why the leaning grasp is refused: the grasp pose itself is within reach, but the stand-off pose 7 cm back from it
+(away from the wall the bolt leans on) misses a plane of the arm's safety box by a few millimetres. That happens
+when the fixture is pushed 3.5 cm or more toward -y, or turned +20 degrees or more with the bolt beyond x 0.70
+(`tools/v3/leaning_refused_seeds.txt` has the fixture pose, the bolt's place and the region for every seed). It is
+6 % of leaning M30 starts under the wide profile and 1 % inside the practice ranges.
+
+Where the fixes are in our policy (branch `tryout`):
+
+- leaning bolt out of reach, taken with the hand turned about the bolt: `policy/ctl/skills.py`, the `REACH_TURN`
+  block in `_one_job` and the `reach_now` branch in `_pass` (commits 049b97d and 41a84b8);
+- a group of touching parts taken apart instead of dropped, and the direction of a bolt the wrist picture cuts
+  off: `policy/see/official_touching_groups.py`, `official_bolt_direction.py` and their two switches in
+  `policy/main.py` (`SPLIT_TASKS`; commit b8b56e8);
+- a lying bolt found to be held by its head, turned round: `TIP_CHECK` in `policy/ctl/skills.py` (commit 9029c08).
+
 ## The packs of version 2
 
 ## What changed since version 1
@@ -72,7 +110,7 @@ read).
 ```
 packs/   the task folders (one task per .json file) and HARD_INDEX.md
 tools/   the scripts that wrote and ran them (gen_tasks.py, matrix/gen_hard.py, run_pack.py, run_policy.py, sweep_pictures.py)
-tools/v3/  the generators of version 3's packs and the seed lists of the first case above
+tools/v3/  the generators of version 3's packs and the seed lists of the two cases above
 ```
 
 | Pack | Tasks | What it contains |
@@ -95,7 +133,7 @@ tools/v3/  the generators of version 3's packs and the seed lists of the first c
 | `hand_a` | 4 | Hand-written: largest bolt to its hole, smallest nut to its pocket, washer over a standing bolt, washer then bolt through it into the largest hole. |
 | `hand_mismatch` | 4 | Hand-written mismatches: smaller nut in the larger pocket, medium bolt in the largest hole, M24 nut in the largest pocket, washer over the smallest bore. |
 
-Version 2's total: 452 task files; with version 3's packs 768 in 33 folders. The `matrix_*` and `hard_*` tasks have `"visibility": "public"`; the hand-written packs use
+Version 2's total: 452 task files; with version 3's packs 768 in 33 folders (`fix_check` repeats four of them). The `matrix_*` and `hard_*` tasks have `"visibility": "public"`; the hand-written packs use
 `"visibility": "hidden"` with a `wire_id`. `HARD_INDEX.md` is the index `gen_hard.py` writes; it also mentions a
 runner `hard_run.py`, which is not in this branch (`sweep_pictures.py --profile eval` does the same job).
 
