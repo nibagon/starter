@@ -123,14 +123,14 @@ def candidates(vision,obs,requested,deadline):
         if perf_counter()>=deadline:
             break
         x,y,r,b=blob["box"]
-        if min(x,y)<5 or r>635 or b>355 or not 35<=blob["area"]<=3500:
+        if min(x,y)<5 or r>635 or not 35<=blob["area"]<=3500:
             continue
         pos=plane_xy(cam,blob["uv"][None],vision.fixture.table+.018)[0]
-        if not search_region(pos[:2]):
+        if not search_region(pos[:2]) or (b>355 and not (pos[0]<.46 and abs(pos[1])<.14)):
             continue
         origin=np.array([x-4,y-4])
         region=np.s_[y-4:b+4,x-4:r+4]
-        m=np.zeros((b-y+8,r-x+8),np.uint8)
+        m=np.zeros(mask[region].shape,np.uint8)
         cv2.fillPoly(m,[(blob["contour"]-origin).astype(np.int32)],1)
         m*=mask[region]>0
         item=(pos,m,*origin)
@@ -232,7 +232,7 @@ def locate(vision, obs, packet, budget):
         dist,i=min(((np.linalg.norm(old["pos"][:2]-p["pos"][:2]),i) for i,old in enumerate(parts)),default=(1,-1))
         if dist<.035:
             old=parts[i]
-            if old["kind"]==p["kind"] and old["views"]>=2 or old["views"]>=2 and dist>.012:
+            if old["views"]>=2 and (old["kind"]==p["kind"] or dist>.012):
                 continue
             parts[i]=p
         else:
@@ -240,11 +240,9 @@ def locate(vision, obs, packet, budget):
         added.append(p)
     if not added:
         return None
-    previous=vision.retry_bolt_sources
     result=vision._finish_parts(parts,*context,start,deadline)
     used={g.get(k) for g in result["goals"] for k in ("part","on")}
     if result["unresolved"] or not any(p["id"] in used for p in added):
-        vision.retry_bolt_sources=previous
         return None
     unused={id(p) for p in added if p["id"] not in used}
     if unused:

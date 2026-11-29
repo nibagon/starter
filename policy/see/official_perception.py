@@ -71,7 +71,20 @@ class OfficialPerception:
         if not self.check_corner_sources:
             return None
         from .official_corner_sources import locate
-        return locate(self, obs, home_packet, budget_seconds)
+        previous = self.retry_bolt_sources
+        accepted = False
+        try:
+            packet = locate(self, obs, home_packet, budget_seconds)
+            if packet is not None:
+                json.dumps(packet, allow_nan=False)
+                accepted = True
+            return packet
+        except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, MemoryError,
+                np.linalg.LinAlgError, cv2.error):
+            return None
+        finally:
+            if not accepted:
+                self.retry_bolt_sources = previous
 
 
     def __init__(self,assets,weights):
