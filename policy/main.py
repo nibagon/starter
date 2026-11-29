@@ -178,6 +178,9 @@ ALT_MAIN_CTL_TASKS = {t for t in os.environ.get("RC_ALT_MAIN_CTL_TASKS", "").spl
 # The tasks read by the first perception with bolt and nut poses refined against the parts' meshes (policy/mesh),
 # played by the first controller.
 MESH_TASKS = {t for t in os.environ.get("RC_MESH_TASKS", "").split(",") if t} - ALT_TASKS
+# Every other task is read by the second perception too (its detector and mesh fits hold up better when the side
+# cameras are moved) and played by the first controller. RC_YOLO_ALL=0 gives the routing above alone.
+YOLO_ALL = os.environ.get("RC_YOLO_ALL", "1") == "1"
 
 
 class World:
@@ -475,6 +478,8 @@ class RCPolicy(Policy):
         self.stacks["see"][0].check_cropped_bolt_direction = self.task in SPLIT_TASKS
         wanted = "alt" if self.task in ALT_TASKS else ("mesh" if self.task in MESH_TASKS else "see")
         if wanted == "alt" and self.task in ALT_MAIN_CTL_TASKS:
+            wanted = "altsee"
+        if YOLO_ALL and wanted != "alt":
             wanted = "altsee"
         self._use(wanted if wanted in self.stacks else "see")
         self.arm = self.motion.Arm()
