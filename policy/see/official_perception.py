@@ -19,6 +19,7 @@ from .official_goal_images import reconcile
 from .official_grounding import fits
 from .official_goal_camera import choose_goal_camera
 from .official_masks import PartMasks
+from . import goal_diff
 from . import yolo_hints
 from .official_washer import moved_washer
 from .official_table_registration import raster,table_camera
@@ -155,11 +156,16 @@ class OfficialPerception:
             return np.clip(f*(m.mean()/np.maximum(m,1.)),0,255).astype(np.uint8)
         masks=[self.masks.predict(balanced(image),work_roi(cam,self.fixture)) for image,cam in zip(live,cameras)]
         goal_masks=[self.masks.predict(balanced(image),work_roi(cam,self.fixture)) for image,cam in zip(goal,goal_cameras)]
+        if self.hints is not None:
+            t0=perf_counter()
+            detections=self.hints.detect(live)
+            if os.environ.get("RC_GOALDIFF","1")!="0":
+                masks=goal_diff.paint(live,goal,masks,detections,int(os.environ.get("RC_GOALDIFF","1")))
+            deadline+=perf_counter()-t0
         lists=component_lists(masks,cameras,self.fixture)
         self._masks=masks
         if self.hints is not None:
             t0=perf_counter()
-            detections=self.hints.detect(live)
             if os.environ.get("RC_ROI","0")=="1":
                 lists=yolo_hints.boxes_first(lists,masks,detections,self.hints.mode)
             else:
