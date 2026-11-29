@@ -2,6 +2,7 @@
  "2": {
   "LEAN_RETREAT": true,
   "STAND_FAST": 0.02,
+  "TAMP_PLAY": 0.006,
   "THIN_TIP": true,
   "TIP_CHECK": true
  },
