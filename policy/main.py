@@ -80,6 +80,52 @@ TEST_WRONG_BOLT = os.environ.get("RC_TEST_WRONG_BOLT", "0") == "1"   # TEST ONLY
 TEST_LAY = os.environ.get("RC_TEST_LAY", "0") == "1"                 # TEST ONLY: the first job lays its bolt in the tray instead of standing it
 
 
+# Tasks in which a first look that gives NO JOB is repeated on the same pictures with their brightness changed: in a
+# dark or tinted scene the first perception can miss a part that lies in plain view (a lying M30 bolt under the wide
+# variation profile: no job, the arm never moved). RELIT_WAYS in turn ("mean:110" scales each picture so that its
+# mean is 110, "gain:1.25", "gamma:0.7"); the first reading that gives a job is used. None by default.
+RELIT_TASKS = {t for t in os.environ.get("RC_RELIT_TASKS", "2").split(",") if t}
+RELIT_WAYS = os.environ.get("RC_RELIT_WAYS", "mean:110,gain:1.25,gamma:0.7,mean:130")
+RELIT_ALL = os.environ.get("RC_RELIT_ALL", "0") == "1"       # every later picture of that repetition the same way too
+
+
+def _has_job(packet):
+    return any(g.get("part") and (g.get("seat") or g.get("on")) for g in (packet or {}).get("goals", []))
+
+
+def _relit(obs, way):
+    """A copy of the observation with the brightness of its pictures changed (see RELIT_WAYS)."""
+    import base64
+    import cv2
+    kind, _, value = way.partition(":")
+    value = float(value)
+    out = dict(obs)
+    out["images"] = {}
+    for name, data in (obs.get("images") or {}).items():
+        out["images"][name] = data
+        if isinstance(data, np.ndarray):
+            img = data
+        else:
+            img = cv2.imdecode(np.frombuffer(data if isinstance(data, bytes) else base64.b64decode(data), np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            continue
+        f = img.astype(np.float32)
+        if kind == "mean":
+            f = f * (value / max(float(f.mean()), 1.0))
+        elif kind == "gain":
+            f = f * value
+        elif kind == "gamma":
+            f = 255.0 * (f / 255.0) ** value
+        f = np.clip(f, 0.0, 255.0).astype(np.uint8)
+        if isinstance(data, np.ndarray):
+            out["images"][name] = f
+            continue
+        ok, enc = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        if ok:
+            out["images"][name] = enc.tobytes() if isinstance(data, bytes) else base64.b64encode(enc.tobytes()).decode("ascii")
+    return out
+
+
 def _task_settings():
     """{task_id: {name of a constant in policy/ctl/skills.py: value}}: settings of the first controller that differ
     by task (policy/task_settings.json; RC_TASK_SETTINGS, a JSON string, replaces it)."""
@@ -416,6 +462,18 @@ class RCPolicy(Policy):
             self._use("see")
             self.arm = self.motion.Arm()
             packet = self.vision.observe(obs)
+        self.relit = ""
+        if self.reads == "see" and self.task in RELIT_TASKS and not _has_job(packet):
+            for way in [w for w in str(RELIT_WAYS).split(",") if w]:
+                try:
+                    other = self.vision.observe(_relit(obs, way))
+                except Exception as exc:                      # a failed extra reading costs nothing
+                    print(f"[rc] reading with the pictures changed ({way}) failed: {type(exc).__name__}: {exc}", flush=True)
+                    continue
+                if _has_job(other):
+                    packet, self.relit = other, way
+                    print(f"[rc] no job from the pictures as they are; read again with their brightness changed ({way})", flush=True)
+                    break
         print(f"[rc] episode {obs.get('episode_id')} task {obs.get('task_id')}: {obs.get('instruction')!r}"
               + ("" if self.reads == "see" else f" ({self.reads} perception)"), flush=True)
         survey = getattr(self.vision, "locate_surveyed", None)
@@ -467,7 +525,7 @@ class RCPolicy(Policy):
                 break
             looked, pending = True, False
             t0 = time.perf_counter()
-            packet = self.vision.observe(seen["raw"])
+            packet = self.vision.observe(_relit(seen["raw"], self.relit) if getattr(self, "relit", "") else seen["raw"])
             self.fresh = True
             jobs, world = self._plan(packet, t0)              # (the new world is self.world from here on)
             world.no_look = before.no_look
@@ -633,6 +691,8 @@ class RCPolicy(Policy):
                 if self.skill is None:
                     return hold()
             elif self.skill is not None:
+                if RELIT_ALL and getattr(self, "relit", ""):
+                    obs = _relit(obs, self.relit)
                 self.world.step_index = int(obs.get("step", 0))
                 p = obs["proprio"]
                 proprio = {"joint_pos": np.asarray(p["joint_pos"], float), "joint_vel": np.asarray(p["joint_vel"], float),
