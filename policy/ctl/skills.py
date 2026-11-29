@@ -728,6 +728,31 @@ def camera_over(point, depth=0.215):
     return out
 
 
+# LEAN_RETREAT: a leaning bolt is refused as "out of reach" when the hand's stand-off, 7 cm back from the grasp and
+# away from the wall, has no room inside the safety box (fixture pushed 4-6 cm toward -y: the right plane; fixture
+# turned +25 deg and far out: the front plane), though the grasp itself has centimetres. The stand-off is then taken
+# nearer the bolt. Only where the RIGHT plane is what limits it: where it is the front plane (fixture turned +25 deg
+# and more, the bolt beyond x 0.70) the square grasp from a short stand-off took the bolt but then could not get to
+# its place in the tray (M24, 2 of 13 with true poses), and the hand turned about the bolt (REACH_TURN) does.
+LEAN_RETREAT = os.environ.get("RC_LEAN_RETREAT", "0") == "1"       # (CAREFUL only; read at call time)
+def _lengths(name, default):
+    """A list of lengths in metres from the environment; the default when it is not set or cannot be read."""
+    try:
+        got = tuple(float(v) for v in os.environ.get(name, "").split(",") if v.strip())
+    except ValueError:
+        got = ()
+    return tuple(v for v in got if 0.0 < v < 0.2) or default
+
+
+LEAN_RETREATS = _lengths("RC_LEAN_RETREATS", (0.06, 0.05, 0.04))
+LEAN_RETREAT_AT = os.environ.get("RC_LEAN_RETREAT_AT", "right")     # the limit that is answered this way ("" for any) ...
+LEAN_RETREAT_NOT = os.environ.get("RC_LEAN_RETREAT_NOT", "front")   # ... unless this one limits the stand-off too
+# The M16 (shank under 20 mm) at any plane and from as near as 2 cm: turned about it the hand has no room at the block
+# (the turned grasp was stopped 4-6 mm short in 28 of 29 refused starts), and its shank sits 18 mm out along the
+# pads, so the open fingertips still pass it.
+LEAN_RETREATS_SMALL = _lengths("RC_LEAN_RETREATS_SMALL", (0.06, 0.05, 0.04, 0.03, 0.02))
+
+
 def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, home_first=False):
     """To the part with the pads pre-shaped, close, and note where the part sits in the hand.
     relook(obs) -> a better Grasp or None: asked once, with the hand at rest above the part (a second look).
@@ -749,20 +774,35 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
                 g.__dict__.update(better.__dict__)
                 log(f"second look used at step {step()}")
         relook = None
-    above = g.T_pick.copy()
-    above[:3, 3] -= g.approach * g.retreat
     q_above = q_pick = None
-    # (home_first: after a look from somewhere else, the arm takes the part in the configuration it would have had
-    # coming from the start pose, so that everything after the pick is as it was without the look)
-    for seed in (_seeds(kin.HOME_Q) + _seeds(arm.target) if home_first else _seeds(arm.target) + _seeds(kin.HOME_Q)):
-        q_above = solve(above, seed, g.flip_ok)
-        q_pick = None if q_above is None else solve(g.T_pick, q_above, g.flip_ok)
-        need = ROLLED_CLEAR if getattr(g, "rolled", False) else 0.003   # (rolled, one finger is nearer the table than the model likes)
-        if os.environ.get("RC_TRACE") == "1" and q_pick is not None:
-            print(f"   TRACE pick {g.kind}: clearance at the grasp {clear.clearance(q_pick, fixture)}, above it {clear.clearance(q_above, fixture)}", flush=True)
-        if q_pick is not None and clear.clearance(q_pick, fixture)[0] > need and clear.clearance(q_above, fixture)[0] > need:
+    small = g.width < 0.020
+    backs = [g.retreat] + ([r for r in (LEAN_RETREATS_SMALL if small else LEAN_RETREATS) if r < g.retreat - 1e-6]
+                           if CAREFUL and LEAN_RETREAT and g.kind == "bolt leaning" else [])
+    limits = set()
+    for back in backs:
+        if back != g.retreat and not small and ((LEAN_RETREAT_AT and not any(LEAN_RETREAT_AT in n for n in limits))
+                                  or (LEAN_RETREAT_NOT and any(LEAN_RETREAT_NOT in n for n in limits))):
+            break                                             # the 7 cm stand-off is not limited by that plane (or by the other too)
+        above = g.T_pick.copy()
+        above[:3, 3] -= g.approach * back
+        # (home_first: after a look from somewhere else, the arm takes the part in the configuration it would have had
+        # coming from the start pose, so that everything after the pick is as it was without the look)
+        for seed in (_seeds(kin.HOME_Q) + _seeds(arm.target) if home_first else _seeds(arm.target) + _seeds(kin.HOME_Q)):
+            q_above = solve(above, seed, g.flip_ok)
+            q_pick = None if q_above is None else solve(g.T_pick, q_above, g.flip_ok)
+            need = ROLLED_CLEAR if getattr(g, "rolled", False) else 0.003   # (rolled, one finger is nearer the table than the model likes)
+            if os.environ.get("RC_TRACE") == "1" and q_pick is not None:
+                print(f"   TRACE pick {g.kind}: clearance at the grasp {clear.clearance(q_pick, fixture)}, above it {clear.clearance(q_above, fixture)}", flush=True)
+            if q_pick is not None and clear.clearance(q_pick, fixture)[0] > need and clear.clearance(q_above, fixture)[0] > need:
+                break
+            if q_pick is not None and back == g.retreat and clear.clearance(q_above, fixture)[0] <= need:
+                limits.add(str(clear.clearance(q_above, fixture)[1]))   # what limits the STAND-OFF pose (not the grasp), over the seeds tried
+            q_pick = None
+        if q_pick is not None:
+            if back != g.retreat:
+                log(f"{g.kind}: no room for the stand-off {g.retreat * 100:.0f} cm back; taken from {back * 100:.0f} cm, at step {step()}")
+                g.retreat = back
             break
-        q_pick = None
     if q_pick is None:
         return "failed: the grasp is out of reach"
     way = route(arm.target, q_above, fixture, command=g.open, others=others)
