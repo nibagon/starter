@@ -238,7 +238,18 @@ class RCPolicy(Policy):
 
         self.kin, self.motion, self.skills = kin, motion, skills
         self.ControllerWorld = ControllerWorld
-        self.vision = OfficialPerception(HERE / "assets", weights_dir() / "part_masks_v1")
+        # the detector in the snapshot belongs to the second perception: the first reads as it does without one
+        second = bool(ALT_TASKS) and (HERE / "alt").is_dir()
+        asked = os.environ.get("RC_YOLO_HINTS")
+        if second:
+            os.environ["RC_YOLO_HINTS"] = "off"
+        try:
+            self.vision = OfficialPerception(HERE / "assets", weights_dir() / "part_masks_v1")
+        finally:
+            if second:
+                os.environ.pop("RC_YOLO_HINTS", None)
+                if asked is not None:
+                    os.environ["RC_YOLO_HINTS"] = asked
         self.episode: Any = None
         self.skill = None
         self.last_grip = 1.0
