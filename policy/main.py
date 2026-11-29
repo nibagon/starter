@@ -98,6 +98,7 @@ SPLIT_TASKS = {t for t in os.environ.get("RC_SPLIT_TASKS", "2").split(",") if t}
 CORNER_TASKS = {t for t in os.environ.get("RC_CORNER_TASKS", "2").split(",") if t}
 CORNER_POSES = [[float(v) for v in pose.split(",")] for pose in os.environ.get("RC_CORNER_POSES", "-0.19,0,0,0.52,0,0").split(";") if pose.strip()]
 CORNER_MAX = 3                                                  # looks at most
+READ_AGAIN_WITHIN = 12.0                                        # s since the call began: a reading that reports its own failure is repeated once
 CORNER_PLAIN = os.environ.get("RC_CORNER_PLAIN", "0") == "1"    # a perception without `locate_corner`: the look is read as a first look
 RELIT_WAYS = os.environ.get("RC_RELIT_WAYS", "mean:110,mean:120,gamma:0.85,mean:130,mean:100,gain:1.25,gamma:0.7")
 RELIT_SECONDS = float(os.environ.get("RC_RELIT_SECONDS", "25"))   # no further reading once the first look has taken this long
@@ -352,6 +353,7 @@ class World:
             print(f"[rc] second look at {name} (on edge): centre moved {moved * 1000:.1f} mm (agreement {agreement:.2f})", flush=True)
             return {**part, "T": T_new}
         try:
+            print(f"[rc] entering flat look {name} at step {self.step_index}, pid {os.getpid()}", flush=True)
             centre, degrees, confidence = self.nut_yaw(raw["images"]["wrist"], raw["proprio"], T[:3, 3], part["catalogue"])
         except Exception as exc:  # a failed second look must not cost the job
             print(f"[rc] second look failed: {type(exc).__name__}: {exc}", flush=True)
@@ -453,6 +455,8 @@ class RCPolicy(Policy):
         return vision, ControllerWorld, observe_flat_nut, observe_seat, observe_edge_nut, kin, motion, skills
 
     def _load_alt(self):
+        import faulthandler
+        faulthandler.enable()                                 # (a fatal signal in this stack leaves a stack trace in the log)
         from .alt.ctl import kin, motion, skills
         from .alt.see.official_edge_nut import observe_edge_nut
         from .alt.see.official_nut_yaw import observe_flat_nut
@@ -513,6 +517,12 @@ class RCPolicy(Policy):
             self._use("see")
             self.arm = self.motion.Arm()
             packet = self.vision.observe(obs)
+        if self.reads == "see" and packet.get("reading_failed") and time.perf_counter() - t0 < READ_AGAIN_WITHIN:
+            print(f"[rc] the first reading failed ({packet.get('reading_failure')}); the same pictures are read once more", flush=True)
+            try:
+                packet = self.vision.observe(obs)             # (the reader's own state follows its latest reading: that packet is kept)
+            except Exception as exc:                          # (then the failed reading stands, as before)
+                print(f"[rc] reading again failed: {type(exc).__name__}: {exc}", flush=True)
         self.relit, self.around_way = "", ""
         # the fixture does not move in a repetition: the first fit that is not flagged poor is kept for every later
         # reading whose own fit is (see _same_fixture)
@@ -966,6 +976,8 @@ class RCPolicy(Policy):
                 better = None
             if better is not None:
                 packet = better
+                if packet.get("corner_pose_verified"):        # (this look has seen the flagged part whole: no further check)
+                    flagged = False
                 print(f"[rc] second look from the shoulder turned {off:+.2f} rad used at step {self.world.step_index}", flush=True)
                 break
         jobs, world = self._plan(packet, t0)
@@ -1022,6 +1034,7 @@ class RCPolicy(Policy):
         world.again, world.packet, world.rebuild = getattr(self.vision, "locate_again", None), packet, self.ControllerWorld
         world.survey_fn = getattr(self.vision, "locate_surveyed", None) if SURVEY else None
         world.step_index = getattr(getattr(self, "world", None), "step_index", 0)
+        world.act_seconds = lambda: getattr(self, "spent", 0.0)   # seconds this repetition has used inside act()
         self.world = world
         if TEST_MISS and not getattr(self, "fresh", False):   # TEST ONLY: the first routine works with wrong places
             for part in packet.get("parts", []):

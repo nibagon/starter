@@ -538,6 +538,9 @@ TAMP_PLAY = float(os.environ.get("RC_TAMP_PLAY", "0.0015"))
 # A nut held between the pads sits this far from their modelled middle along the closing axis (palm y), whatever the
 # nut and however it was taken (measured on 84 carries: 0.69 mm, sd 0.01); the release over a hex pocket allows for it.
 NUT_MID_Y = float(os.environ.get("RC_NUT_MID_Y", "0.00069"))
+# The same offset for a washer let go over a standing bolt (0: off, as before): held across its ring it sits the
+# same way between the pads, and the scorer gives full marks only within a quarter of its play about the bolt's axis.
+WASHER_MID_Y = float(os.environ.get("RC_WASHER_MID_Y", "0.0"))
 TAMP_STEPS = int(os.environ.get("RC_TAMP_STEPS", "10"))
 TAMP_ABOVE = float(os.environ.get("RC_TAMP_ABOVE", "0.0005"))      # the pads' lowest corner against where the washer's top belongs
 CAREFUL_SHORT = {"bolt on its head": 0.016, "bolt leaning": 0.009}      # held back within this of the grasp: close there
@@ -665,23 +668,52 @@ PICK_TOL = float(os.environ.get("RC_PICK_TOL", "0.003"))            # rad from t
 PICK_STILL = float(os.environ.get("RC_PICK_STILL", "0.15"))         # rad/s
 TRAY_TOL = float(os.environ.get("RC_TRAY_TOL", "0.006"))
 TRAY_STILL = float(os.environ.get("RC_TRAY_STILL", "0.3"))
+# STAND_FAST: where a bolt is stood in the tray the hand comes straight down 0.2-0.35 m, a waypoint a step at 0.012 m
+# (23-36 steps). With STAND_FAST > 0.012 the part of that line more than LINE_NEAR from its end is taken at STAND_FAST
+# m a step; the last LINE_NEAR metres as before, arriving within the same tolerance and as still. 0: unchanged.
+# (45 paired starts from pictures, lying / leaning / standing x M16, M24, M30, at 0.02: every repetition completed,
+# precision not lower in any run, no force higher, 4-10 steps saved in 42, 1 in 2, none in 1.)
+STAND_FAST = float(os.environ.get("RC_STAND_FAST", "0.0"))          # m a step (0: off)
+LINE_NEAR = float(os.environ.get("RC_LINE_NEAR", "0.04"))           # m before the end of that line from where the slow step is used
 
 
-def straight(q_from, T_to, step=0.012):
+def straight(q_from, T_to, step=0.012, fast=0.0, near=0.04):
     """Joint waypoints that take the palm from where q_from has it to T_to along a straight line in space, with
-    T_to's orientation; None when a point on the line is out of reach."""
+    T_to's orientation; None when a point on the line is out of reach. fast: the step (m) for the part of the line
+    more than `near` from its end (0, or not longer than `step`: the whole line at `step`, as before). A waypoint is
+    one step of the arm only while no joint has more than kin.MAX_STEP to go to it (a longer one takes two, which is
+    slower than the short step): where the fast step asks for more, a shorter one is taken, down to the plain line."""
     start = kin.palm(q_from)[:3, 3]
     span = T_to[:3, 3] - start
-    n = max(1, int(math.ceil(float(np.linalg.norm(span)) / step)))
-    out, q = [], np.array(q_from, float)
-    for i in range(1, n + 1):
-        T = T_to.copy()
-        T[:3, 3] = start + span * (i / n)
-        q, ok = kin.ik(T, q)
-        if not ok:
-            return None
-        out.append(q)
-    return out
+    length = float(np.linalg.norm(span))
+
+    def along(shares):
+        out, q = [], np.array(q_from, float)
+        for share in shares:
+            T = T_to.copy()
+            T[:3, 3] = start + span * share
+            q, ok = kin.ik(T, q)
+            if not ok:
+                return None
+            out.append(q)
+        return out
+
+    if fast > step and length > near + fast:
+        for part in (1.0, 0.75, 0.5, 0.25):
+            f = step + (fast - step) * part
+            far = length - near
+            n_far = max(1, int(math.ceil(far / f)))
+            n_near = max(1, int(math.ceil(near / step)))
+            shares = [far / length * (i / n_far) for i in range(1, n_far + 1)]
+            shares += [(far + near * (i / n_near)) / length for i in range(1, n_near + 1)]
+            out = along(shares)
+            if out is None:
+                break                                         # (out of reach somewhere: the plain line says so too)
+            legs = [np.array(q_from, float)] + out[:n_far]
+            if max(float(np.abs(b - a).max()) for a, b in zip(legs[:-1], legs[1:])) <= kin.MAX_STEP - 0.001:
+                return out
+    n = max(1, int(math.ceil(length / step)))
+    return along([i / n for i in range(1, n + 1)])
 
 
 def travel(arm, waypoints, grip, tol=0.05, last_tol=None, settle=0.0, chase=False, free=None, halt=False):
@@ -2295,8 +2327,11 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None, turn
         T_release[:2, 3] += shift
         if NUT_MID_Y and not ACC and part["shape"] == "nut" and seat["kind"] == "hex_pocket":
             T_release[:2, 3] -= NUT_MID_Y * T_release[:2, 1]     # where the nut really sits between the pads
+        if WASHER_MID_Y and part["shape"] == "washer" and seat["kind"] == "on_bolt":
+            T_release[:2, 3] -= WASHER_MID_Y * T_release[:2, 1]  # (the same for a washer over a standing bolt)
         plain = tray and seat.get("pose") != "standing"         # (a bolt being stood is set down as carefully as before)
-        down = straight(arm.target, T_release, TRAY_LINE if plain else (0.012 if tray else SEAT_LINE)) or [q_rel]   # into the tray too: a standing bolt goes down between walls and neighbours
+        down = straight(arm.target, T_release, TRAY_LINE if plain else (0.012 if tray else SEAT_LINE),
+                        fast=STAND_FAST if (tray and not plain) else 0.0, near=LINE_NEAR) or [q_rel]   # into the tray too: a standing bolt goes down between walls and neighbours
         q_rel = down[-1]
         ok = yield from travel(arm, down, g.closed, tol=0.012, last_tol=(TRAY_TOL if plain else 0.006) if tray else 0.0008,
                                settle=(TRAY_STILL if plain else 0.3) if tray else 0.03, chase=True)
