@@ -249,6 +249,11 @@ def plan_grasp(part, seat, pose="", fixture=None):
                 ends = max(TABLE + low, bottom + part["thickness"] - 0.005)
         p = np.array([c[0], c[1], ends + kin.PAD_HALF_LEN])
         g = Grasp(-UP, opening, p, width, T, kind=f"{shape} flat", table_clear=low)
+        if (WASHER_SETTLE and WASHER_SETTLE_GRIP > 0.0 and shape == "washer" and seat.get("kind") == "on_bolt"
+                and WASHER_SETTLE_MIN <= 0.5 * (float(part.get("hole") or 0.0) - float(seat.get("diameter") or 0.0)) <= WASHER_SETTLE_PLAY):
+            # (asked to close 4 mm less than its rim, the pads flip the washer askew between them: it is carried
+            # 10-14 deg tilted and 7 mm high in the pads. Asked for a little less than the rim only, it stays flat)
+            g.closed = kin.command_for_gap(max(0.0, width - WASHER_SETTLE_GRIP))
         g.pads_above_bottom = ends - bottom
         return g
     if shape == "nut":                                 # standing on a side flat: across a pair of slanted flats, hand tilted
@@ -629,17 +634,33 @@ def ease_off(arm, grip, q):
             break
 
 
+# STALL_STEPS: motion.Arm never takes a step toward the edge of the safety box (or past the end of a joint's range):
+# such a step is refused, and the same step is refused again every time, because the commanded target has not moved.
+# move() then goes on asking until max_steps (120) and returns False. With STALL_STEPS > 0 it returns that same
+# False as soon as the target has been refused this many steps running while short of the goal: nothing after the
+# move changes (the caller sees the same result, with arm.target at the same joints), it only comes 114 steps
+# sooner. Seen with an M16 leaning for the tray: the carry stood still for 137 steps and the tray rescue for 127, and
+# the repetition ended at step 344 instead of 151. 0: off (today's behaviour exactly).
+STALL_STEPS = int(os.environ.get("RC_STALL_STEPS", "0"))
+
+
 def move(arm, q_goal, grip, tol=0.004, settle=0.0, speed=1.0, max_steps=120, leave=None, halt_ok=False):
     """Drive to q_goal; done when the measured joints are within tol (and slower than `settle` rad/s if given).
     False when it did not get there: out of steps, or blocked (the target has arrived, the joints have stopped
     and are still off). leave(q) -> True ends the move early (a waypoint that need not be reached any more)."""
-    stuck = pressed = halted = 0
+    stuck = pressed = halted = refused = 0
     last_cmd = None
     for _ in range(max_steps):
+        before = np.array(arm.target, float)
         obs = yield arm.toward(q_goal, speed), grip
         q, qd = obs["joint_pos"], obs["joint_vel"]
         if np.abs(q - q_goal).max() < tol and (not settle or np.abs(qd).max() < settle):
             return True
+        if STALL_STEPS > 0:                                   # the target did not move this step and is not at the goal
+            refused = refused + 1 if (float(np.abs(arm.target - before).max()) < 1e-9
+                                      and float(np.abs(arm.target - q_goal).max()) >= 0.002) else 0
+            if refused >= STALL_STEPS:
+                return False                                  # (as at max_steps)
         if halt_ok:                                           # the command itself has stopped short and the arm is at rest
             same = last_cmd is not None and float(np.abs(arm.q_cmd - last_cmd).max()) < 1e-7
             last_cmd = np.array(arm.q_cmd, float)
@@ -2092,6 +2113,58 @@ def drop_in_tray(arm, g, part, seat, fixture, log, step, others=None):
     return True
 
 
+# THROUGH_CENTRE: a bolt let go through a washer drops 30-40 mm; while the pads open its head rides on their tops for
+# 4-6 steps and swings 8-15 mm to one side (tilt 8-15 deg), it then falls through and stays where that leaves it in
+# the hole's play: 1.5 mm off on average (true poses, 57 completed starts; the offset at the release itself, +0.7 mm
+# along palm y, does not decide it: correcting that changed nothing). With the switch the pads open only as far as
+# the head's corners + 30 mm and come straight back onto the head (to its flats - 1 mm, the servo's give sets the
+# push) with the hand's middle on the hole axis; then the usual opening. They must be back within six steps of the
+# bolt landing: the repetition ends after six still steps. For the M30 only: Q 0.44 -> 0.75 there; an M16 or M24 may
+# still be riding on a pad when the pads return (then worse than before), and its washer, with 5 mm of play round
+# the shank, is dragged along.
+THROUGH_CENTRE = os.environ.get("RC_THROUGH_CENTRE", "0") == "1"
+THROUGH_CENTRE_FROM = 0.028                                          # shank diameter (m) from which it is used: the M30 (see below)
+THROUGH_CENTRE_WAIT = 1                                              # steps the pads stay at that opening while the bolt falls
+THROUGH_CENTRE_RIDE = 0.030                                          # the opening for the fall: the head's corners + this (m)
+THROUGH_CENTRE_Y = 0.0007                                            # a gripped part sits this far toward palm +y of the pads' middle
+
+
+def _centre_head(arm, g, part, seat, shift, log, step):
+    """(THROUGH_CENTRE) Let the bolt fall and land on its washer, then centre its head once between the pads."""
+    palm = kin.palm(arm.target)
+    if abs(palm[2, 2]) > 0.45 or abs(palm[2, 1]) > 0.2:
+        log(f"head not centred: the hand does not lie level beside the bolt (approach z {palm[2, 2]:+.2f}, closing axis z {palm[2, 1]:+.2f})")
+        return
+    corners = part["across_flats"] / math.cos(math.pi / 6)
+    tight = kin.command_for_gap(part["across_flats"] - 0.001)
+    target = palm.copy()
+    target[2, 3] += np.clip(seat["top_z"] + float(seat.get("washer", 0.0)) + 0.003 - pads_lowest(palm, tight), -0.019, 0.0)
+    across = _horizontal(palm[:3, 1])[:2]
+    offset = across @ (seat["xy"] + shift - palm[:2, 3]) - THROUGH_CENTRE_Y
+    target[:2, 3] += across * np.clip(offset, -0.004, 0.004)
+    q, found = kin.ik(target, arm.target)
+    if not found or kin.safety_margin(q)[0] < 0.02:
+        log(f"head not centred: no pose for it ({'not reached' if not found else 'room inside the limits %.0f mm' % (kin.safety_margin(q)[0] * 1000)})")
+        return
+    # open only as far as the head needs to fall through (it rides out on one pad by up to 12 mm first), and come back
+    # at once: the repetition ends six still steps after the bolt lands, so the pads must be on the head before that
+    wide = kin.command_for_gap(min(0.124, corners + THROUGH_CENTRE_RIDE))
+    for _ in range(16):
+        obs = yield arm.hold(), wide
+        if obs["gripper"] > wide - 0.012:
+            break
+    for _ in range(THROUGH_CENTRE_WAIT):                      # ... and the bolt lands on the washer
+        obs = yield arm.hold(), wide
+    last, still = float(obs["gripper"]), 0
+    for _ in range(14):                                       # the pads come back onto the head, the hand's middle on the hole axis
+        obs = yield arm.toward(q, 0.4), tight
+        still = still + 1 if abs(float(obs["gripper"]) - last) < 0.002 else 0
+        last = float(obs["gripper"])
+        if still >= 2:
+            break
+    log(f"head centred between the pads (they rest at {last:.3f}, asked {tight:.3f}) at step {step()}")
+
+
 def _centre_m30_head(arm, part, seat, shift):
     """Let a hanging M30 land, then centre its head with the side pads before retreating."""
     palm = kin.palm(arm.target)
@@ -2112,6 +2185,71 @@ def _centre_m30_head(arm, part, seat, shift):
         yield (arm.hold() if i < 3 else arm.toward(q, 0.4)), wide
     for _ in range(6):
         yield arm.toward(q, 0.4), tight
+
+
+# WASHER_SETTLE: a washer over a standing bolt is pressed flat onto the bolt's head straight after it is let go,
+# before the repetition can end on it (see _settle_washer). Off by default; a module constant, so the entry point
+# can set it per task.
+WASHER_SETTLE = os.environ.get("RC_WASHER_SETTLE", "0") == "1"
+WASHER_SETTLE_PLAY = float(os.environ.get("RC_WASHER_SETTLE_PLAY", "0.003"))    # only washers with no more play a side than this (not M33 on M24)
+WASHER_SETTLE_MIN = float(os.environ.get("RC_WASHER_SETTLE_MIN", "0.0022"))     # ... and no less than this: a tight washer (M16 on M16) does not drop when the pads open a little, and the pads closing above it would take it and the bolt along
+WASHER_SETTLE_LOOSE = float(os.environ.get("RC_WASHER_SETTLE_LOOSE", "0.04"))   # gripper command above the reading on its rim: it drops, the pads stay near
+WASHER_SETTLE_CLEAR = float(os.environ.get("RC_WASHER_SETTLE_CLEAR", "0.0025"))  # the pads' ends this far above the high edge of a washer lying tilted
+WASHER_SETTLE_FAST = int(os.environ.get("RC_WASHER_SETTLE_FAST", "3"))          # steps at full speed on the way down
+WASHER_SETTLE_SLOW = int(os.environ.get("RC_WASHER_SETTLE_SLOW", "5"))          # then this many at a quarter speed, onto it
+WASHER_SETTLE_HOLD = int(os.environ.get("RC_WASHER_SETTLE_HOLD", "4"))          # steps held down
+WASHER_SETTLE_GRIP = float(os.environ.get("RC_WASHER_SETTLE_GRIP", "0.001"))    # the pads close on its rim less this (0: the usual 4 mm)
+WASHER_SETTLE_PRESS = os.environ.get("RC_WASHER_SETTLE_PRESS", "0") == "1"      # also the press straight after letting go (off: carried flat it lands flat, and the press shoves it 1-2 mm sideways)
+
+
+def _settle_washer(arm, g, part, seat, log, step):
+    """(WASHER_SETTLE) At the release pose, the washer still held. Let it go by a few millimetres of opening (it
+    drops onto the bolt, tilted), go up just clear of its high edge, close the pads to the ring between shank and rim,
+    and come straight down onto it: fast, then slowly; hold; lift. Returns True when it was pressed (the pads are
+    then closed, above it), False when nothing was done (the washer is still held)."""
+    try:
+        play = 0.5 * (float(part.get("hole") or 0.0) - float(seat.get("diameter") or 0.0))
+        shank, rim, t = float(seat["diameter"]), float(part["outer_diameter"]), float(part["thickness"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if not WASHER_SETTLE_PRESS or not WASHER_SETTLE_MIN <= play <= WASHER_SETTLE_PLAY:
+        return False
+    shut = kin.command_for_gap(0.5 * (shank + rim))           # pads on the washer's ring, clear of the shank
+    q_rel = np.array(arm.target, float)
+    T_rel = kin.palm(q_rel)
+    # up: the pads' ends above the high edge of a washer lying up to 3 mm high and 15 deg tilted
+    top = seat["top_z"] + 0.003 + t + 0.26 * 0.5 * rim + WASHER_SETTLE_CLEAR
+    rise = max(0.004, top - pads_lowest(T_rel, shut))
+    q_up = raised(q_rel, rise)
+    if q_up is None or kin.safety_margin(q_up)[0] < 0.015:
+        return False
+    T_dn = kin.palm(q_up).copy()
+    T_dn[2, 3] += seat["top_z"] + t + TAMP_ABOVE - pads_lowest(T_dn, shut)
+    q_dn, found = kin.ik(T_dn, q_up)
+    if not found or kin.safety_margin(q_dn)[0] < 0.015:
+        return False
+    obs = yield arm.hold(), g.closed
+    loose = min(1.0, float(obs["gripper"]) + WASHER_SETTLE_LOOSE)
+    yield arm.hold(), loose                                   # let go: it drops onto the bolt
+    for _ in range(6):                                        # up, clear of it
+        obs = yield arm.toward(q_up, 1.0), loose
+        if float(np.abs(np.asarray(obs["joint_pos"], float) - q_up).max()) < 0.004:
+            break
+    last = None
+    for _ in range(5):                                        # the pads to the ring
+        obs = yield arm.toward(q_up, 1.0), shut
+        if last is not None and abs(obs["gripper"] - last) < 0.004:
+            break
+        last = obs["gripper"]
+    for _ in range(WASHER_SETTLE_FAST):                       # down onto it
+        yield arm.toward(q_dn, 1.0), shut
+    for _ in range(WASHER_SETTLE_SLOW):
+        yield arm.toward(q_dn, 0.25), shut
+    for _ in range(WASHER_SETTLE_HOLD):
+        yield arm.hold(), shut
+    yield from move(arm, q_up, shut, tol=0.006, max_steps=8)
+    log(f"washer let go and pressed flat onto the bolt's head at once (pads back on it within about ten steps), at step {step()}")
+    return True
 
 
 def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None, turn_wrist=False):
@@ -2380,8 +2518,14 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None, turn
                 went = yield from move(arm, q_low, g.closed, tol=0.002, speed=0.35, max_steps=40)
                 log(f"taken {(float(here[2, 3]) - float(kin.palm(arm.q_cmd)[2, 3])) * 1000:.0f} mm deeper{'' if went else ' (held back there)'}")
     log(f"at the seat: step {step()}")
+    settled = False
+    if WASHER_SETTLE and seat["kind"] == "on_bolt" and part["shape"] == "washer":
+        settled = yield from _settle_washer(arm, g, part, seat, log, step)
     if hang and g.kind == "bolt lying" and part["diameter"] >= 0.028 and not seat.get("washer", 0.0):
         yield from _centre_m30_head(arm, part, seat, shift)
+    if (THROUGH_CENTRE and seat["kind"] == "hole_vertical" and part["shape"] == "bolt" and seat.get("washer", 0.0)
+            and part["diameter"] >= THROUGH_CENTRE_FROM):
+        yield from _centre_head(arm, g, part, seat, shift, log, step)
     # let go. In the tray a small opening is enough. At a hole or pocket open wide: a bolt that hangs a little askew
     # must not be left leaning on a pad (it wedged there, between pad and hole, and never dropped in)
     g.open = g.open if tray else 1.0
@@ -2399,7 +2543,7 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None, turn
             break
     for _ in range(after):
         yield arm.hold(), g.open
-    if (TAMP_PLAY > 0.0 and seat["kind"] == "on_bolt" and part["shape"] == "washer"
+    if (not settled and TAMP_PLAY > 0.0 and seat["kind"] == "on_bolt" and part["shape"] == "washer"
             and float(part.get("hole") or 1.0) - float(seat.get("diameter") or 0.0) < TAMP_PLAY):
         shank, rim = float(seat["diameter"]), float(part["outer_diameter"])
         shut = kin.command_for_gap(0.5 * (shank + rim))             # pads on the washer's ring, clear of the shank
