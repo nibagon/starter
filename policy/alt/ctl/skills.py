@@ -1129,7 +1129,8 @@ def look_from_home(arm, world, fixture, log, others=None):
 # being carried down into it: "off", "leaning" (those taken leaning) or "all". Carried down, a bolt that is a
 # millimetre or two off (the fixture is seen 0.3-1.7 mm from where it is) is pushed against the chamfer by the
 # hand, turns between the pads and wedges across the mouth; let go above, it slides in.
-TIP_RELEASE = os.environ.get("RC_TIP_RELEASE", "off")            # off: let go 5 mm inside the mouth, the opening pads carried two bolts aside onto the block
+TIP_RELEASE = os.environ.get("RC_ALT_TIP_RELEASE", "small")      # small: bolts thinner than TIP_SMALL are let go with the tip already in the hole (M16 tilt 0.95 -> 0.65 deg; the M24 fell in worse)
+TIP_SMALL = float(os.environ.get("RC_ALT_TIP_SMALL", "0.020"))
 TIP_SINK = float(os.environ.get("RC_TIP_SINK", "0.005"))            # how far below the block's top the tip is at that moment
 
 
@@ -1184,7 +1185,7 @@ def _tip_release(g, part, seat):
     if float(seat.get("chamfer") or 0.0) < 0.004:
         return False
     # (an M30 taken leaning hangs 2-7 degrees off in the hand and fell in worse this way: it is carried down as before)
-    return TIP_RELEASE == "all" or (TIP_RELEASE == "leaning" and g.kind == "bolt leaning" and part["diameter"] < 0.028)
+    return TIP_RELEASE == "all" or (TIP_RELEASE == "small" and part["diameter"] < TIP_SMALL) or (TIP_RELEASE == "leaning" and g.kind == "bolt leaning" and part["diameter"] < 0.028)
 
 
 SEAT_FIRST = os.environ.get("RC_SEAT_FIRST", "1") == "1"          # look at the hole before taking a bolt whose grasp hides it on arrival
