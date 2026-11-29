@@ -129,7 +129,7 @@ def _iou(a, b):
 
 
 def boxes_first(lists, masks, detections, mode):
-    """Box-first component lists (RC_ROI=1): each detection, after class-agnostic suppression, is one part; its
+    """Box-first component lists (opt-in, RC_ROI=1): each detection, after class-agnostic suppression, is one part; its
     outline is the classifier's largest region inside the padded box, so touching parts stay apart. Mask components
     that no box covers are kept as they were (the parts the detector missed)."""
     out = []

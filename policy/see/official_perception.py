@@ -155,7 +155,7 @@ class OfficialPerception:
         if self.hints is not None:
             t0=perf_counter()
             detections=self.hints.detect(live)
-            if os.environ.get("RC_ROI","1")=="1":
+            if os.environ.get("RC_ROI","0")=="1":
                 lists=yolo_hints.boxes_first(lists,masks,detections,self.hints.mode)
             else:
                 yolo_hints.apply(lists,masks,detections,self.hints.mode)
