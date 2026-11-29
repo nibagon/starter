@@ -90,6 +90,9 @@ TASK_SETTINGS = _task_settings()
 # first perception (policy/see) reads every other task, and every task when the second is not there or fails.
 # Those tasks are also played by the controller the second perception was judged with (policy/alt/ctl).
 ALT_TASKS = {t for t in os.environ.get("RC_ALT_TASKS", "bolt_and_nut_to_fixture,1").split(",") if t}
+# Of the tasks read by the second perception, those played by the FIRST controller all the same (its routines and
+# its per-task settings; the second perception still gives the packet and the looks).
+ALT_MAIN_CTL_TASKS = {t for t in os.environ.get("RC_ALT_MAIN_CTL_TASKS", "bolt_and_nut_to_fixture,1").split(",") if t}
 # The tasks read by the first perception with bolt and nut poses refined against the parts' meshes (policy/mesh),
 # played by the first controller.
 MESH_TASKS = {t for t in os.environ.get("RC_MESH_TASKS", "").split(",") if t} - ALT_TASKS
@@ -327,6 +330,8 @@ class RCPolicy(Policy):
             try:
                 self.stacks["alt"] = self._load_alt()
                 self.cv_threads["alt"] = cv2.getNumThreads()
+                self.stacks["altsee"] = (*self.stacks["alt"][:5], kin, motion, skills)   # its reading, the first controller
+                self.cv_threads["altsee"] = self.cv_threads["alt"]
                 print(f"[rc] loaded: the second perception, for tasks {sorted(ALT_TASKS)}", flush=True)
             except Exception as exc:  # it is an extra: without it the first perception reads every task
                 print(f"[rc] second perception unavailable: {type(exc).__name__}: {exc}", flush=True)
@@ -376,7 +381,10 @@ class RCPolicy(Policy):
         t0 = time.perf_counter()
         self.skill, self.status, self.last_grip = None, "", 1.0
         self.task = str(obs.get("task_id"))
+        self.stacks["see"][0].check_crowded_bolts = self.task in CAREFUL_TASKS   # bolts close together: read again
         wanted = "alt" if self.task in ALT_TASKS else ("mesh" if self.task in MESH_TASKS else "see")
+        if wanted == "alt" and self.task in ALT_MAIN_CTL_TASKS:
+            wanted = "altsee"
         self._use(wanted if wanted in self.stacks else "see")
         self.arm = self.motion.Arm()
         try:

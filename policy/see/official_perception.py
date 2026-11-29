@@ -213,6 +213,10 @@ class OfficialPerception:
                 any(word in obs["instruction"].lower() for word in ("bolt","nut"))):
             self._changed_parts(self,parts,live,goal,masks,cameras,
                           rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]),deadline)
+            if (getattr(self,"check_crowded_bolts",False) and "bolt" in obs["instruction"].lower()
+                    and all(kind=="bolt" for kind,_ in clauses(obs["instruction"])) and deadline-perf_counter()>.18):
+                from .official_separated_bolt import recover
+                recover(self,parts,live,goal,masks,cameras,rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]),deadline)
         parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
         for i,p in enumerate(parts):
             p["id"]=f'{p["kind"]}_{i}'

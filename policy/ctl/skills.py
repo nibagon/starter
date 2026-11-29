@@ -521,6 +521,9 @@ CAREFUL = False
 # been let go (0: never). Carried down the shank with a sideways error larger than its play it is squeezed against
 # the shank and wedges part-way up when the pads open: M16 washer on the M16 bolt, 5 of 32 starts.
 TAMP_PLAY = float(os.environ.get("RC_TAMP_PLAY", "0.0015"))
+# A nut held between the pads sits this far from their modelled middle along the closing axis (palm y), whatever the
+# nut and however it was taken (measured on 84 carries: 0.69 mm, sd 0.01); the release over a hex pocket allows for it.
+NUT_MID_Y = float(os.environ.get("RC_NUT_MID_Y", "0.00069"))
 TAMP_STEPS = int(os.environ.get("RC_TAMP_STEPS", "10"))
 TAMP_ABOVE = float(os.environ.get("RC_TAMP_ABOVE", "0.0005"))      # the pads' lowest corner against where the washer's top belongs
 CAREFUL_SHORT = {"bolt on its head": 0.016, "bolt leaning": 0.009}      # held back within this of the grasp: close there
@@ -699,6 +702,8 @@ def travel(arm, waypoints, grip, tol=0.05, last_tol=None, settle=0.0, chase=Fals
 
 WAY_ROOM = float(os.environ.get("RC_WAY_ROOM", "0.015"))            # room inside the safety limits a way to a seat must keep (the guard stops at 0.012)
 WAY_TRIES = int(os.environ.get("RC_WAY_TRIES", "8"))
+STAND_WAY_ROOM = os.environ.get("RC_STAND_WAY_ROOM", "1") == "1"   # CAREFUL: the way to a standing release in the tray is checked too (see place())
+STAND_WAY_MIN = float(os.environ.get("RC_STAND_WAY_MIN", "0.0"))   # ... and another pose taken when it has less room inside the limits than this
 
 
 def way_room(q_from, way, n=10):
@@ -1533,9 +1538,68 @@ def survey_look(arm, world, name, log):
         return False
 
 
+# Where a gripped part really sits in the hand, measured with the simulator's true poses at the step the hand starts
+# to open (wp_acc/budget.md). The controller assumes that the closing pads centre the part on the palm's own axis and
+# that it sits in depth where it was seen. Measured (8-16 seeds per kind):
+#   - along the closing direction every part (bolt shanks of 16, 24 and 30 mm, nuts flat or on edge) sits +0.70 mm
+#     (0.55-0.64 on edge) off the palm's axis, sd 0.01-0.04 mm: the middle between the pads (their inner faces are
+#     at y = +9.1 and -7.9 mm) is not the palm frame's y = 0;
+#   - a bolt taken lying ends up about 2 mm further out along the approach than assumed (not yet when the pads have
+#     just closed: it comes while the grip tightens and the bolt is lifted), with its head sagging a little;
+#   - a nut taken on edge likewise, 0.6-1.6 mm, with more spread.
+# HAND_TABLE: per grasp kind and size "kind=size in mm:depth in mm:sag in degrees,...;kind=..." (a bolt's size is its
+# thread diameter, a nut's its width across flats). Only the kinds and sizes listed get the depth; everything else
+# gets the closing-direction constant alone. The lying bolt's depth ("bolt lying=16:2.05:0.13,24:2.1:0.5") is left
+# out of the default: paired over 32 public-task seeds it changed nothing (a bolt's head re-centres in the chamfer
+# and its tip ends where the fall leaves it). Used only for the release pose of a bolt or nut over a hole or pocket
+# (never for the tray, a washer, or a part put on a bolt).
+# All of it is off unless ACC is set (RC_ACC=1, or the module attribute at run time: every value is read when used).
+ACC = os.environ.get("RC_ACC", "0") == "1"
+HAND_Y = float(os.environ.get("RC_HAND_Y", "0.0007"))
+# the grasp kinds it is used for: those it was measured on in paired runs (bolts taken standing came out worse with it)
+HAND_KINDS = os.environ.get("RC_HAND_KINDS", "bolt lying,bolt leaning,nut flat,nut on edge")
+HAND_TABLE = os.environ.get("RC_HAND_TABLE", "nut on edge=36:0.6:0,46:1.55:0,55:0.95:0")
+
+
+def _hand_entry(kind, size_mm):
+    """(depth in m, sag in rad) for a grasp kind and part size from HAND_TABLE, or None."""
+    for group in str(HAND_TABLE).split(";"):
+        name, _, items = group.partition("=")
+        if name.strip() != kind:
+            continue
+        for item in items.split(","):
+            bits = item.split(":")
+            if len(bits) == 3 and int(bits[0]) == size_mm:
+                return float(bits[1]) / 1000.0, math.radians(float(bits[2]))
+    return None
+
+
+def hand_truth(g, part):
+    """The part's pose in the palm frame with the measured corrections applied; None when ACC is off or the part is
+    neither a bolt nor a nut."""
+    if not ACC or part["shape"] not in ("bolt", "nut") or g.kind not in str(HAND_KINDS).split(","):
+        return None
+    T = np.array(g.T_palm_part, float)
+    T[1, 3] += float(HAND_Y)
+    size = part["diameter"] if part["shape"] == "bolt" else part["across_flats"]
+    entry = _hand_entry(g.kind, int(round(size * 1000)))
+    if entry is not None:
+        depth, sag = entry
+        k = 0 if part["shape"] == "bolt" else 2                   # the part's own axis: a bolt's x, a nut's z
+        axis = np.cross(T[:3, k], [0.0, 0.0, 1.0])                # turns that axis toward the approach
+        if sag and float(np.linalg.norm(axis)) > 1e-6:
+            T[:3, :3] = _about(axis, sag) @ T[:3, :3]
+        T[2, 3] += depth
+    return T
+
+
 def release_options(g, part, seat, fixture):
     """Candidate palm poses at the moment of letting go: [(T_palm, how far above it to arrive first)]."""
     kind = seat["kind"]
+    T_hand = hand_truth(g, part) if kind in ("hole_vertical", "hex_pocket") else None
+    if T_hand is not None:                                           # the release pose from where the part really is in the hand
+        T_hand = np.linalg.inv(T_hand)
+    palm_for = g.palm_for if T_hand is None else (lambda T_goal: T_goal @ T_hand)
     c, s = math.cos(seat["yaw"]), math.sin(seat["yaw"])
     fx, fy = np.array([c, s, 0.0]), np.array([-s, c, 0.0])           # the fixture's own x and y
     centre = np.array([seat["xy"][0], seat["xy"][1], 0.0])
@@ -1590,12 +1654,12 @@ def release_options(g, part, seat, fixture):
             z0 = seat["top_z"] + ring + HANG_START - tip
             for spin in np.radians(np.arange(0.0, 360.0, 15.0)):
                 R = _rot_z(spin) @ np.column_stack([UP, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])   # bolt x up
-                out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.03, 0.0, "hang"))
+                out.append((palm_for(kin.pose(R, centre + UP * z0)), 0.03, 0.0, "hang"))
         if _tip_release(g, part, seat) and not hanging:
             z0 = seat["top_z"] - min(TIP_SINK, 0.7 * float(seat["chamfer"])) - tip
             for spin in np.radians(np.arange(0.0, 360.0, 15.0)):
                 R = _rot_z(spin) @ np.column_stack([UP, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])   # bolt x up
-                out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.04, 0.0))
+                out.append((palm_for(kin.pose(R, centre + UP * z0)), 0.04, 0.0))
             return out
         for gap in (0.006 + ring, 0.014 + ring, 0.022 + ring):       # pads this far above the block; higher only if the shank still starts inside the mouth
             if gap > 0.006 + ring and (low_pad - tip) - gap < 0.003:
@@ -1605,7 +1669,7 @@ def release_options(g, part, seat, fixture):
                 R = _rot_z(spin) @ np.column_stack([UP, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])   # bolt x up
                 deep = 1.0 if g.kind == "bolt leaning" else DEEP_FIRST
                 # (carried down: the second choice where the bolt could also hang, taken when no hang pose has room)
-                out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.04, deep * (gap - ring - 0.006) / 0.016 + (3.0 if hanging else 0.0), ""))
+                out.append((palm_for(kin.pose(R, centre + UP * z0)), 0.04, deep * (gap - ring - 0.006) / 0.016 + (3.0 if hanging else 0.0), ""))
     elif kind in ("hole_vertical", "on_bolt") and part["shape"] == "washer":   # flat over a hole, or over a standing bolt down onto its head
         t = part["thickness"]
         rise = (seat["shank_top"] - seat["top_z"] + 0.075) if kind == "on_bolt" else 0.03
@@ -1621,7 +1685,7 @@ def release_options(g, part, seat, fixture):
         for k in range(6):
             yaw = yaw0 + k * math.pi / 3
             R = _rot_z(yaw) if not flip else _rot_z(yaw) @ np.diag([1.0, -1.0, -1.0])
-            out.append((g.palm_for(kin.pose(R, centre + UP * (seat["floor_z"] + 0.5 * part["thickness"] + 0.0008 + drop))), 0.03))
+            out.append((palm_for(kin.pose(R, centre + UP * (seat["floor_z"] + 0.5 * part["thickness"] + 0.0008 + drop))), 0.03))
     else:
         raise NotImplementedError(f"{part['shape']} into {kind}")
     return out
@@ -1872,7 +1936,15 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
                 return False
         return True
 
-    if WAY_ROOM > 0.0 and not tray and not way_ok(way, q_over, q_rel, mode):
+    # (CAREFUL: also for a bolt to be STOOD in the tray. Held as it leaned, the hand is tilted and stands 15-20 cm
+    # beside the tray; with the fixture turned 13 degrees and a tall neighbour to go round, the way to the cheapest
+    # pose ran into the front safety plane, the arm stood still there for 70 steps, 12 mm inside the limit, and the
+    # bolt was then let go lying in the tray: 2.9 and 2.5 points. Only where the way LEAVES the limits, -6 and -14 mm
+    # in those two: ways that came within 7, 9 and 10 mm of a limit were travelled without trouble, and the poses
+    # taken instead of them had the hand on the block, up to 652 N)
+    stood = (CAREFUL and STAND_WAY_ROOM and tray and seat.get("pose") == "standing" and part["shape"] == "bolt"
+             and min(way_room(arm.target, way), way_room(q_over, [q_rel])) < STAND_WAY_MIN)
+    if WAY_ROOM > 0.0 and (not tray or stood) and not way_ok(way, q_over, q_rel, mode):
         # the way to the cheapest pose comes too near a safety limit: the next that has room all along
         tried, had = 0, min(way_room(arm.target, way), way_room(q_over, [q_rel]))
         for cand in sorted(poses, key=lambda c: c[0]):
@@ -1930,6 +2002,8 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     if ok:
         T_release = kin.palm(q_rel)
         T_release[:2, 3] += shift
+        if NUT_MID_Y and not ACC and part["shape"] == "nut" and seat["kind"] == "hex_pocket":
+            T_release[:2, 3] -= NUT_MID_Y * T_release[:2, 1]     # where the nut really sits between the pads
         plain = tray and seat.get("pose") != "standing"         # (a bolt being stood is set down as carefully as before)
         down = straight(arm.target, T_release, TRAY_LINE if plain else (0.012 if tray else SEAT_LINE)) or [q_rel]   # into the tray too: a standing bolt goes down between walls and neighbours
         q_rel = down[-1]
