@@ -96,6 +96,14 @@ SPLIT_TASKS = {t for t in os.environ.get("RC_SPLIT_TASKS", "2").split(",") if t}
 # start pose. With no job from the first look the hand goes to the poses the perception names (joint offsets from
 # the start pose; CORNER_POSES when it names none) and each look is read by its `locate_corner`. None by default.
 CORNER_TASKS = {t for t in os.environ.get("RC_CORNER_TASKS", "2").split(",") if t}
+# Settings of the second controller (policy/alt/ctl/skills.py) by task. Task "1": a bolt's release correction only
+# for a bolt taken lying, 0.9 mm across the pads and 2.3 mm back after a one-leg carry (1.3 mm after several legs):
+# 99 paired starts with the perception replayed: +1.45 points against no correction, none of the leaning starts
+# touched (they lose with any correction). The public fixture task keeps the rule it was judged with.
+# Also for task "1": a nut taken flat is let go 0.5 mm less far along palm x, and a nut taken on edge and carried in
+# two legs 2.4 mm further back (65 paired starts: no start lower, the bolts' results identical).
+ALT_TASK_SETTINGS = {"1": {"BOLT_MID_Y": 0.0009, "BOLT_BACK": 0.0023, "BOLT_BACK_LEGS": 0.0013, "BOLT_MID_KINDS": ["bolt lying"],
+                           "NUT_MID_X": 0.0005, "NUT_EDGE_BACK": 0.0024}}
 CORNER_POSES = [[float(v) for v in pose.split(",")] for pose in os.environ.get("RC_CORNER_POSES", "-0.19,0,0,0.52,0,0").split(";") if pose.strip()]
 CORNER_MAX = 3                                                  # looks at most
 READ_AGAIN_WITHIN = 12.0                                        # s since the call began: a reading that reports its own failure is repeated once
@@ -473,6 +481,14 @@ class RCPolicy(Policy):
          self.kin, self.motion, self.skills) = self.stacks[name]
         if hasattr(self.skills, "CAREFUL"):                   # (the controller of the second perception has no such switch)
             self.skills.CAREFUL = getattr(self, "task", "") in CAREFUL_TASKS
+        if name == "alt" and ALT_TASK_SETTINGS:               # the second controller's own settings for this task
+            own = self.__dict__.setdefault("alt_skill_defaults", {})
+            for key, value in own.items():
+                setattr(self.skills, key, value)
+            for key, value in ALT_TASK_SETTINGS.get(getattr(self, "task", ""), {}).items():
+                if hasattr(self.skills, key):
+                    own.setdefault(key, getattr(self.skills, key))
+                    setattr(self.skills, key, type(own[key])(value))
         if name != "alt" and TASK_SETTINGS:                   # the first controller's settings for this task
             own = self.__dict__.setdefault("skill_defaults", {})
             for key, value in own.items():

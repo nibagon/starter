@@ -32,12 +32,36 @@ BLOCK_TOP = TABLE + 0.115      # the fixture's raised block
 PAD_CLEAR = 0.003              # how far the pads' ends stay above the table when picking from it
 DEEP_FIRST = float(os.environ.get("RC_DEEP_FIRST", "0.3"))          # rad of extra travel accepted to let a bolt go 8 mm deeper in its hole
 NUT_MID_Y = float(os.environ.get("RC_ALT_NUT_MID_Y", "0.00069"))   # a held nut sits this far toward palm +y of the pads' middle (measured: +0.67 mm in 8 of 8 traces); 0: off
+# Two more constants of a held nut, both OFF by default (0) and read when used, so that they can be set for one task.
+# From the truth at the step the pads open (the nut stays exactly where it is let go; the pocket gives full marks
+# inside 0.875 mm of its centre), public fixture task, exact pairs (the same recorded perception on both sides):
+# NUT_MID_X (0.0005): a nut taken FLAT is let go +0.52 mm (sd 0.25, 5 of 5 positive) along palm x from the pocket's
+#   centre. With 0.5 mm taken off, 46 flat starts: no start lower in Q, 4 higher, the bolt's end identical in every
+#   one; flat nuts farther out than 0.875 mm: 9 -> 0.
+# NUT_EDGE_BACK (0.0024): a nut taken ON EDGE and carried to its pocket in exactly two legs is let go 2.4-3.1 mm too
+#   far along the hand's approach and ends 2.2-2.4 mm out (Q about 0.45): 5 of 5 such starts. Pulled back 2.4 mm:
+#   2.41 -> 0.51, 2.16 -> 0.20, 2.31 -> 0.00, 2.43 -> 1.40, 2.26 -> 1.02 mm; +15.4, 0.0, +13.6, +10.7, +12.8 points;
+#   none loses. Carried in three legs its error is 0.2-2.7 mm and the same pull-back lost on 5 of 11 starts: not touched.
+NUT_MID_X = float(os.environ.get("RC_ALT_NUT_MID_X", "0"))
+NUT_EDGE_BACK = float(os.environ.get("RC_ALT_NUT_EDGE_BACK", "0"))
 # A bolt carried to a hole with the hand lying beside it (measured on 8 traced starts: at the moment of release it stands
 # +0.2 ... +0.9 mm toward palm +y of where the controller has it, mean 0.68: the pads' own middle; and +0.3 ... +2.75 mm
 # further along the approach, mean 1.4). Let go more than 2 mm off the hole axis (the bore's play) it ends leaning on
 # the wall. Both 0: off (today's release).
-BOLT_MID_Y = float(os.environ.get("RC_ALT_BOLT_MID_Y", "0.00069"))      # m toward palm +y the held bolt really sits (0.00069)
-BOLT_BACK = float(os.environ.get("RC_ALT_BOLT_BACK", "0.0014"))        # m the release is pulled back along the hand's approach (0.0014)
+BOLT_MID_Y = float(os.environ.get("RC_ALT_BOLT_MID_Y", "0.00069"))       # m toward palm +y the held bolt really sits
+BOLT_BACK = float(os.environ.get("RC_ALT_BOLT_BACK", "0.0014"))        # m the release is pulled back along the hand's approach: carried to the hole in ONE leg
+BOLT_BACK_LEGS = float(os.environ.get("RC_ALT_BOLT_BACK_LEGS", "0.0014"))   # ... carried there in several legs (up, across, down)
+# For a bolt taken LYING only (BOLT_MID_KINDS). Truth at the step the pads open, bolts taken lying, 14 starts: the axis
+# +0.80 mm (sd 0.20) along palm y and +1.91 mm (sd 0.21) along the approach from the hole's centre, the shank against
+# the wall of the bore (2.0 mm of play); with 0.9 / 2.0 taken off, +0.00 (sd 0.24) and +0.32 (sd 0.35) are left: hence
+# 0.9 / 2.3. Taken LEANING the place in the hand is not a constant (+0.40 sd 0.43, +0.70 sd 0.70) and the correction
+# loses. 40 exact pairs (the same recorded perception on both sides, public fixture task, seeds 8-47), gain on the mean:
+#   0.69 / 1.4 for lying and leaning   +1.35   (Q up 15, down 7; 6 starts lose more than 2 points, the worst 12.5)
+#   0.69 / 1.4 for lying only          +1.66   (13 / 4; 3; 12.5)
+#   0.9 / 2.3 one leg, 0.9 / 1.3 several legs, lying only   +2.24   (15 / 1; none; the worst 2.0)
+# by class with the last rule: lying, one leg (22 starts) 88.36 -> 92.13; lying, several legs (5) 94.54 -> 95.86;
+# leaning (13) untouched; with it leaning lost 1.0-1.3 on the mean and one start 12 points.
+BOLT_MID_KINDS = tuple(k for k in os.environ.get("RC_ALT_BOLT_MID_KINDS", "").split(",") if k)
 RELEASE_ROOM = float(os.environ.get("RC_RELEASE_ROOM", "0.012"))   # the arm's own clearance asked for where a bolt is let go (0.005 lets it go deeper: fixes jams, breaks other cases; under test)
 SQUEEZE_HEAD = False           # close the pads once on a bolt's head after it has dropped into its hole (tried 28 Nov: no gain, 150-370 N)
 UP = np.array([0.0, 0.0, 1.0])
@@ -1625,8 +1649,8 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
             room_, limit_ = kin.safety_margin(np.asarray(obs["joint_pos"], float))
             log(f"the pose for hanging could not be reached: carried down, at step {step()} (room inside the limits {room_ * 1000:.0f} mm at {limit_}; "
                 f"joints {np.round(np.degrees(np.asarray(obs['joint_pos'], float)), 0)}; {getattr(arm, 'held_note', '')})")
-            ok = yield from travel(arm, route(arm.target, q_over, fixture, command=g.held, held=held, others=others), g.closed,
-                                   tol=0.06, last_tol=0.01, free=free)
+            way = route(arm.target, q_over, fixture, command=g.held, held=held, others=others)   # (the way actually gone: its legs are asked below)
+            ok = yield from travel(arm, way, g.closed, tol=0.06, last_tol=0.01, free=free)
             obs = yield arm.hold(), g.closed
     if getattr(g, "reading", None) is not None and obs["gripper"] < g.reading - 0.05:
         return "failed: the part left the hand on the way"     # the pads have closed past it
@@ -1647,12 +1671,22 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
         T_release[:2, 3] += shift
         if NUT_MID_Y and part["shape"] == "nut" and seat["kind"] == "hex_pocket":
             T_release[:2, 3] -= NUT_MID_Y * T_release[:2, 1]     # where the nut really sits between the pads
-        if ((BOLT_MID_Y or BOLT_BACK) and part["shape"] == "bolt" and seat["kind"] == "hole_vertical" and mode != "hang"
-                and not seat.get("washer", 0.0) and abs(float(T_release[2, 2])) < 0.3):   # (the bare-hole carry with the hand lying beside it: what was measured)
+        if NUT_MID_X and part["shape"] == "nut" and seat["kind"] == "hex_pocket" and g.kind == "nut flat":
+            T_release[:2, 3] -= NUT_MID_X * T_release[:2, 0]     # ... and across them (taken flat)
+            log(f"nut release moved {NUT_MID_X * 1000:.2f} mm against palm x ({g.kind})")
+        if (NUT_EDGE_BACK and part["shape"] == "nut" and seat["kind"] == "hex_pocket" and g.kind == "nut on edge"
+                and len(way) == 2 and abs(float(T_release[2, 2])) < 0.3):
+            along_ = T_release[:2, 2] / max(1e-9, float(np.linalg.norm(T_release[:2, 2])))
+            T_release[:2, 3] -= NUT_EDGE_BACK * along_           # taken on edge, carried in two legs: it sits further out along the pads
+            log(f"nut release moved {NUT_EDGE_BACK * 1000:.2f} mm back along the approach ({g.kind}, {len(way)} leg(s))")
+        if ((BOLT_MID_Y or BOLT_BACK or BOLT_BACK_LEGS) and part["shape"] == "bolt" and seat["kind"] == "hole_vertical" and mode != "hang"
+                and not seat.get("washer", 0.0) and abs(float(T_release[2, 2])) < 0.3    # (the bare-hole carry with the hand lying beside it: what was measured)
+                and (not BOLT_MID_KINDS or g.kind in BOLT_MID_KINDS)):   # (no kinds named: every grasp, as shipped at 11:03)
+            back_ = BOLT_BACK if len(way) == 1 else BOLT_BACK_LEGS
             T_release[:2, 3] -= BOLT_MID_Y * T_release[:2, 1]    # where the shank really sits between the pads
             along = T_release[:2, 2] / max(1e-9, float(np.linalg.norm(T_release[:2, 2])))
-            T_release[:2, 3] -= BOLT_BACK * along                # and along the pads: it sits further out than the first look says
-            log(f"bolt release moved {BOLT_MID_Y * 1000:.2f} mm against palm y and {BOLT_BACK * 1000:.2f} mm back along the approach")
+            T_release[:2, 3] -= back_ * along                    # and along the pads: it sits further out than the first look says
+            log(f"bolt release moved {BOLT_MID_Y * 1000:.2f} mm against palm y and {back_ * 1000:.2f} mm back along the approach ({g.kind}, {len(way)} leg(s))")
         down = straight(arm.target, T_release) or [q_rel]       # into the tray too: a standing bolt goes down between walls and neighbours
         q_rel = down[-1]
         ok = yield from travel(arm, down, g.closed, tol=0.012, last_tol=0.006 if tray else 0.0008, settle=0.3 if tray else 0.03, chase=True)
