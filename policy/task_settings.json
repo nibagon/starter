@@ -4,7 +4,8 @@
   "STAND_FAST": 0.02,
   "TAMP_PLAY": 0.006,
   "THIN_TIP": true,
-  "TIP_CHECK": true
+  "TIP_CHECK": true,
+  "WASHER_SETTLE": true
  },
  "4": {
   "NUT_MID_Y": 0.0,
