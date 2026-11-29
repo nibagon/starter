@@ -67,6 +67,15 @@ STAND_TASKS = {t for t in os.environ.get("RC_STAND_TASKS", "2").split(",") if t}
 # which a repetition that gave no job at all stands the only bolt seen in the tray. Nothing changes in a repetition
 # that goes well the first way.
 CAREFUL_TASKS = {t for t in os.environ.get("RC_CAREFUL_TASKS", "2").split(",") if t}
+# Tasks with a SECOND ATTEMPT (policy/ctl/skills.py second_attempt): when the routine has ended and the repetition is
+# still running SECOND_AFTER steps later, the goals are not met whatever the routine believes (a met repetition ends
+# by itself), and the steps that are left are used: the bolt stood in the tray comes out again and the next bolt
+# seen is stood there. A repetition that completes never gets there. None by default.
+SECOND_TASKS = {t for t in os.environ.get("RC_SECOND_TASKS", "2").split(",") if t}
+SECOND_AFTER = 10
+ACT_BUDGET = float(os.environ.get("RC_ACT_BUDGET", "60"))      # seconds inside act() a repetition may use
+LOOK_RESERVE = 15.0                                            # no new look when less than this would be left
+TEST_WRONG_BOLT = os.environ.get("RC_TEST_WRONG_BOLT", "0") == "1"   # TEST ONLY: the first job takes the other bolt
 
 
 def _task_settings():
@@ -107,6 +116,7 @@ class World:
         self.moved, self.again, self.packet, self.rebuild = {}, None, None, None
         self.survey_fn = None
         self.step_index = 0
+        self.no_look = None                                   # (second attempt) -> True when there is no time left for a look
 
     def step(self):
         return self.step_index
@@ -134,6 +144,9 @@ class World:
         replaced). None when perception has no such look."""
         raw = (obs or {}).get("raw")
         if raw is None or self.again is None:
+            return None
+        if self.no_look is not None and self.no_look():
+            print("[rc] looking again: no time left for it in this repetition", flush=True)
             return None
         try:
             found = self.again(raw, self.packet)
@@ -381,6 +394,8 @@ class RCPolicy(Policy):
         t0 = time.perf_counter()
         self.skill, self.status, self.last_grip = None, "", 1.0
         self.task = str(obs.get("task_id"))
+        self.record, self.ended_at, self.second = {"instruction": obs.get("instruction")}, 0, "not yet"
+        self.world = None                                     # (never the last repetition's world in a second attempt)
         self.stacks["see"][0].check_crowded_bolts = self.task in CAREFUL_TASKS   # bolts close together: read again
         wanted = "alt" if self.task in ALT_TASKS else ("mesh" if self.task in MESH_TASKS else "see")
         if wanted == "alt" and self.task in ALT_MAIN_CTL_TASKS:
@@ -409,8 +424,38 @@ class RCPolicy(Policy):
             return
         jobs, world = self._plan(packet, t0)
         if jobs:
-            self.skill = self.skills.run_jobs(self.arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True))
+            self.skill = self._run(self.arm, world, jobs)
             self.action = next(self.skill)
+
+    def _run(self, arm, world, jobs):
+        """The routine for the jobs; in a task with a second attempt it also leaves a record of how they ended."""
+        log = lambda m: print(f"[rc] {m}", flush=True)
+        if self.task in SECOND_TASKS:
+            return self.skills.run_jobs(arm, world, jobs, log=log, record=self.record)
+        return self.skills.run_jobs(arm, world, jobs, log=log)
+
+    def _second(self, obs):
+        """The routine has ended (or there was none): hold still, and when the repetition is still running
+        SECOND_AFTER steps later, begin the second attempt. Returns the action for this step."""
+        step = int(obs.get("step", 0))
+        if self.second != "not yet" or not hasattr(self.skills, "second_attempt") or getattr(self, "world", None) is None:
+            return rest(self.last_grip)
+        if step < self.ended_at + SECOND_AFTER:
+            return hold(self.last_grip)                       # (single steps: the next call must see the step count)
+        self.second = "begun"
+        self.world.step_index = step
+        self.world.no_look = lambda: self.spent > ACT_BUDGET - LOOK_RESERVE
+        print(f"[rc] second attempt -> the repetition still runs at step {step}; time used in act {self.spent:.1f} s", flush=True)
+        self.skill = self.skills.second_attempt(self.arm, self.world, self.record, log=lambda m: print(f"[rc] {m}", flush=True))
+        try:
+            self.action = next(self.skill)
+        except StopIteration as stop:
+            print(f"[rc] routine ended at step {step}: {stop.value}", flush=True)
+            self.skill = None
+            return rest(self.last_grip)
+        values, grip = self.action
+        self.last_grip = float(grip)
+        return {"type": "joint_delta", "values": [float(v) for v in values], "gripper": float(grip)}
 
     def _surveyed(self, packet, survey, offsets, t0):
         """Look again from the start pose turned a little about the shoulder (hand empty), keep what that look gives
@@ -437,7 +482,7 @@ class RCPolicy(Policy):
         jobs, world = self._plan(packet, t0)
         if not jobs:
             return "nothing to do"
-        return (yield from self.skills.run_jobs(arm, world, jobs, log=lambda m: print(f"[rc] {m}", flush=True)))
+        return (yield from self._run(arm, world, jobs))
 
     def _plan(self, packet, t0):
         """The world and the jobs for a perception packet."""
@@ -458,6 +503,11 @@ class RCPolicy(Policy):
             if len(bolts) == 1:
                 jobs = [{"part": bolts[0], "seat": "tray", "on": "", "pose": "standing", "soft_pose": True}]
                 print(f"[rc] no job could be read; {bolts[0]}, the only bolt, will be stood on its head in the tray", flush=True)
+        if TEST_WRONG_BOLT and len(jobs) == 1 and jobs[0]["seat"] == "tray" and shapes.get(jobs[0]["part"], "").startswith("bolt"):
+            wrong = [name for name, kind in shapes.items() if kind.startswith("bolt") and name != jobs[0]["part"]]
+            if wrong:                                         # TEST ONLY: as if the instruction had been read wrongly
+                print(f"[rc] TEST: the first job takes {wrong[0]} instead of {jobs[0]['part']}", flush=True)
+                jobs[0]["part"] = wrong[0]
         tray_bolts = [j for j in jobs if j["seat"] == "tray" and not j["on"] and shapes.get(j["part"], "").startswith("bolt")]
         for job, g in zip(jobs, [g for g in goals if g.get("part") and (g.get("seat") or g.get("on"))]):
             unsure = job["pose"] == "unsure" or bool(g.get("pose_unsure"))
@@ -474,9 +524,17 @@ class RCPolicy(Policy):
         return jobs, world
 
     def act(self, obs: dict[str, Any]) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        try:
+            return self._act(obs)
+        finally:                                              # the time used inside act() in this repetition
+            self.spent = getattr(self, "spent", 0.0) + time.perf_counter() - t0
+
+    def _act(self, obs: dict[str, Any]) -> dict[str, Any]:
         try:
             if obs.get("episode_id") != self.episode or int(obs.get("step", 0)) == 0:
                 self.episode = obs.get("episode_id")
+                self.spent, self.second = 0.0, "off"
                 self._start(obs)
                 if self.skill is None:
                     return hold()
@@ -490,7 +548,18 @@ class RCPolicy(Policy):
                 except StopIteration as stop:
                     print(f"[rc] routine ended at step {obs.get('step')}: {stop.value}", flush=True)
                     self.skill = None
+                    self.ended_at = int(obs.get("step", 0))
+                    if getattr(self, "second", "off") == "begun":
+                        self.second = "over"
+                        print(f"[rc] second attempt -> ended at step {obs.get('step')}; time used in act {self.spent:.1f} s", flush=True)
             if self.skill is None:
+                if getattr(self, "task", "") in SECOND_TASKS:
+                    try:
+                        return self._second(obs)
+                    except Exception as exc:                  # the second attempt is an extra: without it, hold still
+                        print(f"[rc] second attempt -> could not begin: {type(exc).__name__}: {exc}", flush=True)
+                        traceback.print_exc()
+                        self.skill, self.second = None, "over"
                 return rest(self.last_grip)
             values, grip = self.action
             self.last_grip = float(grip)

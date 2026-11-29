@@ -2278,12 +2278,15 @@ def _seat_for(world, job):
             "shank_top": float(tip[2]), "half": np.zeros(2), "diameter": base["diameter"]}
 
 
-def run_jobs(arm, world, jobs, log=print):
+def run_jobs(arm, world, jobs, log=print, record=None):
     """jobs: [{part, seat, on, pose}] (or (part, seat) pairs) in order. A job that cannot be planned is skipped; one
     that fails lets go and the next is tried. After the last one the hand stays open and still: the simulator ends
-    the repetition when the parts have been at rest for six steps."""
+    the repetition when the parts have been at rest for six steps.
+    record: a dict that is given the jobs (with how each ended) and what was placed, for second_attempt()."""
     placed = {}
     jobs = [dict(j) if isinstance(j, dict) else {"part": j[0], "seat": j[1], "on": "", "pose": ""} for j in jobs]
+    if record is not None:
+        record["jobs"], record["placed"] = jobs, placed
     # parts for the tray are laid out along its length, each with the room it needs (a lying bolt its whole length)
     for_tray = [j for j in jobs if j.get("seat") == "tray"]
     if len(for_tray) > 1:
@@ -2585,3 +2588,197 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     return status
 
 
+# ------------------------------------------------------------------------------------------------ a second attempt
+# For the tasks in policy/main.py SECOND_TASKS only. The routine above has ended and the repetition still runs: a
+# repetition whose goals are met ends by itself within six steps of rest, so whatever the routine believes, they are
+# not met. The likeliest cause that leaves no trace in what the routine saw is the WRONG BOLT stood in the tray (the
+# instruction read wrongly, or a size seen wrongly): that scores nothing for as long as it is there, a decoy in the
+# tray. So: the bolt comes out of the tray again and is stood on open table, and the next bolt seen goes in.
+SECOND_LAST_STEP = int(os.environ.get("RC_SECOND_LAST_STEP", "950"))   # no other bolt is begun after this step
+SECOND_WAIT = 12                                                         # held steps after a release (a met goal ends the repetition in six)
+SECOND_SPOT_ROOM = float(os.environ.get("RC_SECOND_SPOT_ROOM", "0.10"))  # free table round the spot a bolt is stood on
+_STANDS = np.column_stack([-UP, [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])       # a bolt on its head: its x (tip to head) down
+
+
+def _stands_in_tray(world, job):
+    """(part, seat) of a bolt that `job` stood in the tray, the part described where it was let go."""
+    part = {k: v for k, v in world.part(job["part"]).items() if k not in ("roll", "turn", "opening", "loose")}
+    seat = _seat_for(world, job)
+    c, s = math.cos(seat["yaw"]), math.sin(seat["yaw"])
+    at = np.array([seat["xy"][0], seat["xy"][1], 0.0]) + np.array([-s, c, 0.0]) * float(seat.get("along", 0.0))
+    at[2] = seat["floor_z"] + 0.5 * (part["length"] + part["head_height"])
+    part["T"] = kin.pose(_STANDS, at)
+    return part, seat
+
+
+def _standing_spot(T_palm_part, g, part, fixture, others, q_ref, first=None):
+    """Where on open table the held bolt can be stood on its head: (q_over, q_put, T_goal) with the least joint
+    travel from q_ref, or None. first: an (x, y) tried as well (where the bolt started)."""
+    L, H = part["length"], part["head_height"]
+    spots = [(r_ * math.cos(a_), r_ * math.sin(a_)) for r_ in (0.66, 0.74, 0.60, 0.82)
+             for a_ in (-0.45, -0.32, -0.58, -0.20, 0.32, 0.45, 0.58, 0.20)]
+    if first is not None:
+        spots.insert(0, (float(first[0]), float(first[1])))
+    back = np.linalg.inv(T_palm_part)
+    best = None
+    for x, y in spots:
+        at = np.array([x, y, TABLE + 0.5 * (L + H) + 0.004])
+        if _spot_room([at], fixture, others) < SECOND_SPOT_ROOM:
+            continue
+        for spin in np.radians(np.arange(0.0, 360.0, 30.0)):
+            T_goal = kin.pose(_rot_z(spin) @ _STANDS, at)
+            T_put = T_goal @ back
+            T_over = T_put.copy()
+            T_over[2, 3] += 0.07
+            q_over, ok = kin.ik(T_over, q_ref)
+            if not ok:
+                continue
+            q_put, ok = kin.ik(T_put, q_over)
+            if not ok or min(kin.safety_margin(q_put)[0], kin.safety_margin(q_over)[0]) < 0.03:
+                continue
+            if clear.clearance(q_put, fixture, command=g.open, others=others or None)[0] < 0.006:
+                continue
+            cost = float(np.abs(q_over - q_ref).max())
+            if best is None or cost < best[0]:
+                best = (cost, q_over, q_put, T_goal)
+    return None if best is None else best[1:]
+
+
+def out_of_tray(arm, world, name, part, seat, fixture, others, log, start=None):
+    """A bolt standing on its head in the tray is taken over its tip and stood on open table, away from the fixture
+    and from every other part. None when it is out of the tray (the world is told where it stands), else why not."""
+    tray = {"kind": "tray"}
+    c, s = math.cos(seat["yaw"]), math.sin(seat["yaw"])
+    g = None
+    for opening in ([-s, c, 0.0], [0.0, 1.0, 0.0], [c, s, 0.0]):        # the fingers along the tray's length first
+        try:
+            cand = plan_grasp({**part, "opening": opening}, tray, "")
+        except (NotImplementedError, KeyError):
+            continue
+        if cand.kind != "bolt on its head":
+            continue
+        above = cand.T_pick.copy()
+        above[:3, 3] -= cand.approach * cand.retreat
+        q = solve(cand.T_pick, kin.HOME_Q, cand.flip_ok)
+        if q is None or solve(above, q, cand.flip_ok) is None or clear.clearance(q, fixture)[0] <= 0.003:
+            continue
+        planned = np.linalg.inv(cand.T_pick) @ cand.T_part
+        if _standing_spot(planned, cand, part, fixture, others, q, start) is not None:   # (before it is touched)
+            g = cand
+            break
+    if g is None:
+        return "failed: no way of taking it out of the tray and standing it on the table"
+    status = yield from pick(arm, g, log, world.step, fixture, None, others)
+    if status:
+        return status
+    L, H = part["length"], part["head_height"]
+    held = held_spheres(g, part)
+    up = raised(arm.target, 0.07)                             # straight up: the head clear of the tray's walls
+    lifted = False
+    if up is not None:
+        lifted = yield from move(arm, up, g.closed, tol=0.02, max_steps=40)
+    spot = _standing_spot(g.T_palm_part, g, part, fixture, others, arm.target, start) if lifted else None
+    if spot is None:                                          # let go where it is: over its place in the tray still
+        for _ in range(6):
+            yield arm.hold(), g.open
+        higher = raised(arm.target, 0.06)
+        if higher is not None:
+            yield from move(arm, higher, g.open, tol=0.03, max_steps=40)
+        return "failed: could not lift it out of the tray" if not lifted else "failed: no free spot on the table for it"
+    q_over, q_put, T_goal = spot
+    free = lambda a, b: path_clear(a, b, fixture, command=g.held, held=held, others=others) > 0.015
+    okay = yield from travel(arm, route(arm.target, q_over, fixture, command=g.held, held=held, others=others), g.closed,
+                             tol=0.05, last_tol=0.01, free=free)
+    if okay:
+        down = straight(arm.target, kin.palm(q_put)) or [q_put]
+        okay = yield from travel(arm, down, g.closed, tol=0.012, last_tol=0.004, settle=0.1, chase=True)
+        okay = okay or float(np.abs(arm.q_cmd - q_put).max()) < 0.004   # held off the last millimetres by the table
+    enough = g.held + 0.06
+    for _ in range(8):
+        obs = yield arm.hold(), g.open
+        if obs["gripper"] > enough:
+            break
+    T_now = kin.palm(arm.target) @ g.T_palm_part              # where it was let go
+    higher = raised(arm.target, float(np.clip(L + H + 0.03, 0.06, 0.16)))
+    if higher is not None:
+        yield from move(arm, higher, g.open, tol=0.03, max_steps=40)
+    if hasattr(world, "set_pose"):
+        T_table = T_goal.copy() if okay else kin.pose(_STANDS, [T_now[0, 3], T_now[1, 3], 0.0])
+        T_table[2, 3] = TABLE + 0.5 * (L + H)
+        world.set_pose(name, T_table)
+    if not okay:
+        log(f"{name}: let go on the way to its spot on the table, near {np.round(T_now[:2, 3], 3)}, at step {world.step()}")
+        return None                                           # out of the tray all the same
+    log(f"{name}: stood on the table at {np.round(T_goal[:2, 3], 3)}, at step {world.step()}")
+    return None
+
+
+def second_attempt(arm, world, record, log=print):
+    """The routine has ended and the repetition still runs (see above). record: what run_jobs() left ({jobs, placed});
+    "instruction": the instruction's text. Ends when there is nothing more it knows to try."""
+    jobs = list(record.get("jobs") or [])
+    placed = record.get("placed")
+    placed = {} if placed is None else placed
+    hand = [1.0]
+    fixture = world.fixture()
+    bolts = []
+    for n in world.parts():
+        try:
+            if world.part(n)["shape"] == "bolt":
+                bolts.append(n)
+        except (KeyError, TypeError):
+            pass
+    first = jobs[0] if jobs else None
+    if len(jobs) > 1 or (first is not None and (first.get("on") or first.get("seat") != "tray" or first["part"] not in bolts)):
+        return "second attempt -> nothing known to try for these jobs"
+    if first is None and "washer" in str(record.get("instruction") or "").lower():
+        return "second attempt -> no job was read and the instruction names a washer: nothing tried"
+    in_tray, ref = None, 0.0
+    todo = list(bolts)
+    if first is not None:
+        ended = (first.get("ended") or [""])[-1]
+        ref = float(world.part(first["part"])["diameter"])
+        todo.remove(first["part"])
+        if ended == "done":
+            if first.get("pose") != "standing" or first.get("dropped"):
+                return "second attempt -> the first bolt lies in the tray: nothing tried"
+            in_tray = first
+    todo.sort(key=lambda n: (abs(float(world.part(n)["diameter"]) - ref), str(n)))   # the size most like the first one's first
+    if not todo:
+        return "second attempt -> no other bolt was seen: nothing tried"
+    for name in todo:
+        if world.step() > SECOND_LAST_STEP:
+            break
+        if in_tray is not None:
+            out = in_tray["part"]
+            part, seat = _stands_in_tray(world, in_tray)
+            others = [s_ for n_, spheres_ in placed.items() if n_ != out for s_ in spheres_]
+            for other in world.parts():
+                if other != out and other not in placed:
+                    try:
+                        others += part_spheres(world.part(other))
+                    except (KeyError, TypeError):
+                        pass
+            log(f"second attempt -> {out} comes out of the tray and {name} goes in, at step {world.step()}")
+            start = None
+            try:
+                T0 = world.part(out)["T"]
+                if T0[2, 0] < -0.9:                           # it started standing: its own place is free and within reach
+                    start = T0[:2, 3]
+            except (KeyError, TypeError):
+                pass
+            hand[0] = 1.0
+            why = yield from out_of_tray(arm, world, out, part, seat, fixture, others, log, start)
+            if why is not None:
+                log(f"second attempt -> {out} was not taken out of the tray: {why}, at step {world.step()}")
+                return "second attempt -> ended: the tray could not be cleared"
+            placed.pop(out, None)
+            in_tray = None
+        job = {"part": name, "seat": "tray", "on": "", "pose": "standing"}
+        yield from _pass(arm, world, [job], placed, log, hand)
+        if (job.get("ended") or [""])[-1] == "done":
+            in_tray = job
+            for _ in range(SECOND_WAIT):
+                yield arm.hold(), hand[0]
+            log(f"second attempt -> {name} stands in the tray and the repetition still runs, at step {world.step()}")
+    return "second attempt -> over"
