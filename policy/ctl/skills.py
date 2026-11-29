@@ -3165,3 +3165,14 @@ def any_bolt_in_tray(world):
         except (KeyError, TypeError):
             pass
     return False
+
+
+def count_bolts(world):
+    """How many bolts a look saw."""
+    count = 0
+    for n in world.parts():
+        try:
+            count += world.part(n)["shape"] == "bolt"
+        except (KeyError, TypeError):
+            pass
+    return count

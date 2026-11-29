@@ -88,8 +88,17 @@ TEST_LAY = os.environ.get("RC_TEST_LAY", "0") == "1"                 # TEST ONLY
 # the first reading with a job for a part of a kind the instruction names is used (goals for other kinds of part are
 # dropped from it: such a reading once offered the nut for the tray where the bolt was asked for). None by default.
 RELIT_TASKS = {t for t in os.environ.get("RC_RELIT_TASKS", "2").split(",") if t}
+# Tasks in which the first perception itself takes a group of touching parts apart instead of dropping it (a lying
+# bolt with a large nut or washer against its tip) and checks the direction of a bolt the wrist picture cuts off
+# (policy/see/official_touching_groups.py, official_bolt_direction.py). None by default.
+SPLIT_TASKS = {t for t in os.environ.get("RC_SPLIT_TASKS", "2").split(",") if t}
 RELIT_WAYS = os.environ.get("RC_RELIT_WAYS", "mean:110,mean:120,gamma:0.85,mean:130,mean:100,gain:1.25,gamma:0.7")
 RELIT_SECONDS = float(os.environ.get("RC_RELIT_SECONDS", "25"))   # no further reading once the first look has taken this long
+# The second attempt after NO job at all: looks from the start pose with the shoulder turned by these angles (rad),
+# each read as it is and in these ways, until a reading gives a job ("" for RC_SECOND_AROUND: none).
+SECOND_AROUND = [float(v) for v in os.environ.get("RC_SECOND_AROUND", "0.24,-0.24").split(",") if v.strip()]
+SECOND_AROUND_WAYS = os.environ.get("RC_SECOND_AROUND_WAYS", "mean:110,gamma:0.85,mean:130")
+SECOND_AROUND_FIRST = os.environ.get("RC_SECOND_AROUND_FIRST", "1") == "1"   # ... before the stage's look from the start pose
 RELIT_ALL = os.environ.get("RC_RELIT_ALL", "0") == "1"       # every later picture of that repetition the same way too
 
 
@@ -462,6 +471,8 @@ class RCPolicy(Policy):
         self.world = None                                     # (never the last repetition's world in a second attempt)
         self.fresh = False
         self.stacks["see"][0].check_crowded_bolts = self.task in CAREFUL_TASKS   # bolts close together: read again
+        self.stacks["see"][0].split_touching_groups = self.task in SPLIT_TASKS
+        self.stacks["see"][0].check_cropped_bolt_direction = self.task in SPLIT_TASKS
         wanted = "alt" if self.task in ALT_TASKS else ("mesh" if self.task in MESH_TASKS else "see")
         if wanted == "alt" and self.task in ALT_MAIN_CTL_TASKS:
             wanted = "altsee"
@@ -547,6 +558,53 @@ class RCPolicy(Policy):
             return {**packet, **keep}
         return packet
 
+    @staticmethod
+    def _wanted_at(world, jobs):
+        """(x, y) of the bolt of the first job, as `world` has it, or None."""
+        try:
+            return np.array(world.part(jobs[0]["part"])["T"], float)[:2, 3]
+        except Exception:
+            return None
+
+    def _look_around(self, instruction):
+        """(second attempt, no job read so far) Looks from the start pose with the shoulder turned, hand empty, each
+        read as it is and with its brightness changed, one reading per call of act: the first packet with a job for
+        a part of a kind the instruction names (with the fixture of this repetition's first good fit), or None."""
+        log = lambda m: print(f"[rc] {m}", flush=True)
+        skills, arm, kin = self.skills, self.arm, self.kin
+        ways = [""] + [w for w in str(SECOND_AROUND_WAYS).split(",") if w]
+        for off in SECOND_AROUND:
+            q = kin.HOME_Q.copy()
+            q[0] = float(np.clip(q[0] + off, kin.J1_RANGE[0] + 0.05, kin.J1_RANGE[1] - 0.05))
+            there = yield from skills.move(arm, q, 1.0, tol=0.004, settle=0.05, max_steps=60)
+            seen = None
+            for _ in range(3):
+                seen = yield arm.hold(), 1.0
+            if not there:
+                continue
+            for way in ways:
+                if self.spent > ACT_BUDGET - LOOK_RESERVE or self.world.step_index > skills.SECOND_LAST_STEP:
+                    log(f"second attempt -> no further reading: step {self.world.step_index}, time used in act {self.spent:.1f} s")
+                    return None
+                try:
+                    packet = _named_only(self.vision.observe(_relit(seen["raw"], way) if way else seen["raw"]), instruction)
+                except Exception as exc:                      # a failed reading costs nothing
+                    log(f"second attempt -> reading from the turned shoulder failed: {type(exc).__name__}: {exc}")
+                    packet = None
+                if packet is not None and _has_job(packet) and not packet.get("unresolved"):
+                    if getattr(self, "fixture_first", None):
+                        packet = {**packet, **self.fixture_first}
+                    packet["survey"] = False
+                    packet.pop("survey_poses", None)
+                    self.relit = way                          # (the later looks of this repetition read the same way)
+                    log(f"second attempt -> a job from the look with the shoulder turned {off:+.2f} rad"
+                        + (f", pictures changed ({way})" if way else "") + f", at step {self.world.step_index}; "
+                        f"time used in act {self.spent:.1f} s")
+                    return packet
+                seen = yield arm.hold(), 1.0                  # (one reading per call of act)
+        log(f"second attempt -> no job from the turned shoulder either, at step {self.world.step_index}; time used in act {self.spent:.1f} s")
+        return None
+
     def _again(self):
         """The second attempt. A fresh look from the start pose first (the routine's own last look has left the arm
         there), and what it shows is acted on: a bolt in the tray that is not the one wanted comes out, the one
@@ -569,19 +627,30 @@ class RCPolicy(Policy):
         in_tray = skills.believed_in_tray(first_record)
         looked = pending = False
         done_before = len(first_jobs)                         # jobs done for a bolt for the tray so far in this repetition
+        # No job at step 0 and fewer than two bolts seen (nothing to stand in turn): the pictures from the start pose
+        # have been read every way already, so the look from the turned shoulder comes FIRST (measured: 18 steps after
+        # such a step 0 the plain reading from the start pose gave a bolt that is not there, leaning where a nut lies)
+        around, around_tried = None, False
+        last_at = self._wanted_at(first_world, first_jobs)    # where the last job took its bolt from
+        if not first_jobs and SECOND_AROUND and SECOND_AROUND_FIRST and skills.count_bolts(first_world) < 2:
+            around_tried = True
+            around = yield from self._look_around(first_record.get("instruction"))
         for look in range(SECOND_LOOKS):
             if self.world.step_index > skills.SECOND_LAST_STEP or self.spent > ACT_BUDGET - LOOK_RESERVE:
                 log(f"second attempt -> no fresh look: step {self.world.step_index}, time used in act {self.spent:.1f} s")
                 break
             before = self.world
             placed = self.record.get("placed") or {}
-            seen = yield from skills.home_look(arm, before.fixture(), [s_ for spheres_ in placed.values() for s_ in spheres_])
-            if seen is None:
-                log("second attempt -> the start pose was not reached: no fresh look")
-                break
+            if around is not None and look == 0:              # the reading from the turned shoulder that gave a job
+                packet, t0 = around, time.perf_counter()
+            else:
+                seen = yield from skills.home_look(arm, before.fixture(), [s_ for spheres_ in placed.values() for s_ in spheres_])
+                if seen is None:
+                    log("second attempt -> the start pose was not reached: no fresh look")
+                    break
+                t0 = time.perf_counter()
+                packet = self._same_fixture(self.vision.observe(_relit(seen["raw"], self.relit) if getattr(self, "relit", "") else seen["raw"]))
             looked, pending = True, False
-            t0 = time.perf_counter()
-            packet = self._same_fixture(self.vision.observe(_relit(seen["raw"], self.relit) if getattr(self, "relit", "") else seen["raw"]))
             self.fresh = True
             jobs, world = self._plan(packet, t0)              # (the new world is self.world from here on)
             world.no_look = before.no_look
@@ -592,15 +661,27 @@ class RCPolicy(Policy):
             log(f"second attempt -> fresh look {look + 1} at step {world.step_index}: saw {where}; "
                 f"jobs {[(j['part'], j['seat'] or 'on ' + j['on'], j['pose']) for j in jobs]}; time used in act {self.spent:.1f} s")
             if not skills.tray_bolt_jobs(world, jobs):
+                found = None
                 if look == 0:                                 # nothing to go by: what the first look knew
                     self.world, self.record = first_world, first_record
                     text, in_tray, swapped = yield from skills.second_attempt(arm, first_world, first_record, log)
                     log(text)
                     if swapped:
                         continue
+                    if not first_jobs and not around_tried:   # no job at all so far: is there one from another side?
+                        around_tried = True
+                        found = yield from self._look_around(first_record.get("instruction"))
                 elif jobs:
                     log("second attempt -> the fresh look gives jobs other than a bolt for the tray: nothing tried")
-                break
+                if found is None:
+                    break
+                t0 = time.perf_counter()
+                jobs, world = self._plan(found, t0)
+                world.no_look = first_world.no_look
+                self.record = {"instruction": first_record.get("instruction"), "tried": tried}
+                if not skills.tray_bolt_jobs(world, jobs):
+                    log("second attempt -> the look from the turned shoulder gives jobs other than a bolt for the tray: nothing tried")
+                    break
             stood_at = skills.believed_xy(before, in_tray)    # where the last job is believed to have stood its bolt
             stood_as = None if in_tray is None else str(before.part(in_tray["part"]).get("catalogue"))
             out, clear_ = yield from skills.unwanted_out(arm, before, in_tray, world, jobs, log)
@@ -627,8 +708,30 @@ class RCPolicy(Policy):
                 break
             if done_before and not out and empty:
                 # a job has been done and no bolt is in the tray: the way it was taken has not worked (the routine
-                # tries the same way up to three times by itself). Another way
-                yield from skills.another_way(arm, world, jobs, log)
+                # tries the same way up to three times by itself)
+                at, elsewhere = self._wanted_at(world, jobs), False
+                if (SECOND_AROUND and not around_tried and at is not None and last_at is not None
+                        and float(np.linalg.norm(at - last_at)) < 0.015):
+                    # ... and the bolt is seen exactly where it was "taken": the hand closes beside it, or it is
+                    # not there at all. One look from the turned shoulder decides
+                    around_tried = True
+                    log(f"second attempt -> {jobs[0]['part']} is seen where the last job took it from: a look from the turned shoulder, "
+                        f"at step {world.step_index}")
+                    other = yield from self._look_around(first_record.get("instruction"))
+                    if other is not None:
+                        other_jobs, other_world = self._plan(other, time.perf_counter())
+                        other_at = self._wanted_at(other_world, other_jobs)
+                        if (skills.tray_bolt_jobs(other_world, other_jobs) and other_at is not None
+                                and float(np.linalg.norm(other_at - at)) > 0.03):
+                            log(f"second attempt -> from there the bolt is seen at {np.round(other_at, 3)}, not at {np.round(at, 3)}: "
+                                f"that one is taken, at step {other_world.step_index}")
+                            other_world.no_look = world.no_look
+                            jobs, world, elsewhere = other_jobs, other_world, True
+                        else:                                 # it agrees (or says nothing): the start pose's reading stands
+                            self.world = world
+                if not elsewhere:                             # another way
+                    yield from skills.another_way(arm, world, jobs, log)
+            last_at = self._wanted_at(world, jobs)
             done_before += 1
             yield from skills.run_jobs(arm, world, jobs, log=log, record=self.record)
             for _ in range(2):

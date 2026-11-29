@@ -55,6 +55,9 @@ class OfficialPerception:
         return verify_held(obs,expected_T_base_part,catalogue,masks=self.masks,
                            side_cameras=getattr(self,"side_cameras",{}))
 
+    split_touching_groups = False
+    check_cropped_bolt_direction = False
+
     def __init__(self,assets,weights):
         self._cpu_limits=bound_loaded_pools(cv2)
         assets,weights=Path(assets),Path(weights)
@@ -217,6 +220,11 @@ class OfficialPerception:
                     and all(kind=="bolt" for kind,_ in clauses(obs["instruction"])) and deadline-perf_counter()>.18):
                 from .official_separated_bolt import recover
                 recover(self,parts,live,goal,masks,cameras,rigid(yaw_rot(pose[2]),[*pose[:2],self.fixture.table]),deadline)
+        if ((self.split_touching_groups or self.check_cropped_bolt_direction)
+                and "bolt" in obs["instruction"].lower() and perf_counter() < deadline):
+            from .official_touching_groups import revisit
+            aligned_views = np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical) < .02
+            revisit(self,parts,live,goal,masks,cameras,lists,pose,aligned_views,deadline)
         parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
         for i,p in enumerate(parts):
             p["id"]=f'{p["kind"]}_{i}'
