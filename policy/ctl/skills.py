@@ -1546,7 +1546,9 @@ def survey_look(arm, world, name, log):
 #     at y = +9.1 and -7.9 mm) is not the palm frame's y = 0;
 #   - a bolt taken lying ends up about 2 mm further out along the approach than assumed (not yet when the pads have
 #     just closed: it comes while the grip tightens and the bolt is lifted), with its head sagging a little;
-#   - a nut taken on edge likewise, 0.6-1.6 mm, with more spread.
+#   - a nut taken on edge likewise, 0.6-1.6 mm, with more spread (only the M30 nut's 1.55 mm is in the default table:
+#     paired, it gained in all three sets; the M36's 0.95 mm, sd 1.2-1.8, did not);
+#   - a bolt let go HANGING between loosened pads is not centred between them: no correction for the hanging release.
 # HAND_TABLE: per grasp kind and size "kind=size in mm:depth in mm:sag in degrees,...;kind=..." (a bolt's size is its
 # thread diameter, a nut's its width across flats). Only the kinds and sizes listed get the depth; everything else
 # gets the closing-direction constant alone. The lying bolt's depth ("bolt lying=16:2.05:0.13,24:2.1:0.5") is left
@@ -1558,7 +1560,7 @@ ACC = os.environ.get("RC_ACC", "0") == "1"
 HAND_Y = float(os.environ.get("RC_HAND_Y", "0.0007"))
 # the grasp kinds it is used for: those it was measured on in paired runs (bolts taken standing came out worse with it)
 HAND_KINDS = os.environ.get("RC_HAND_KINDS", "bolt lying,bolt leaning,nut flat,nut on edge")
-HAND_TABLE = os.environ.get("RC_HAND_TABLE", "nut on edge=36:0.6:0,46:1.55:0,55:0.95:0")
+HAND_TABLE = os.environ.get("RC_HAND_TABLE", "nut on edge=46:1.55:0")
 
 
 def _hand_entry(kind, size_mm):
@@ -1654,7 +1656,7 @@ def release_options(g, part, seat, fixture):
             z0 = seat["top_z"] + ring + HANG_START - tip
             for spin in np.radians(np.arange(0.0, 360.0, 15.0)):
                 R = _rot_z(spin) @ np.column_stack([UP, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])   # bolt x up
-                out.append((palm_for(kin.pose(R, centre + UP * z0)), 0.03, 0.0, "hang"))
+                out.append((g.palm_for(kin.pose(R, centre + UP * z0)), 0.03, 0.0, "hang"))
         if _tip_release(g, part, seat) and not hanging:
             z0 = seat["top_z"] - min(TIP_SINK, 0.7 * float(seat["chamfer"])) - tip
             for spin in np.radians(np.arange(0.0, 360.0, 15.0)):
