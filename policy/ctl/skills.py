@@ -321,6 +321,31 @@ def choose_grasp(part, seat, pose, fixture, others, q_ref, turned=False):
             if room is not None and room > best[0] + (0.0 if turned else 0.002):
                 best = (room, g, described)
         return best[1], best[2]
+    if g0.kind == "bolt on its head" and fixture is not None and HEAD_NEAR > 0.0:
+        # over the tip of a standing bolt the fingers open along the base's y unless told otherwise. Close to the
+        # block that can bring a finger down on the block's top edge: there they open along the block's nearest face.
+        x, y, yaw = fixture
+        c_, s_ = math.cos(yaw), math.sin(yaw)
+        at = part["T"][:3, 3]
+        local = np.array([c_ * (at[0] - x) + s_ * (at[1] - y), -s_ * (at[0] - x) + c_ * (at[1] - y)])
+        lo, hi = clear.BLOCK[0][:2], clear.BLOCK[1][:2]
+        nearest = np.clip(local, lo, hi)
+        away = local - nearest
+        gap = float(np.linalg.norm(away))
+        if 1e-6 < gap < HEAD_NEAR and float(clear.BLOCK[1][2]) > float(part["length"]) * 0.5:
+            n_local = away / gap
+            along = np.array([-n_local[1], n_local[0]])                       # along the face, fixture frame
+            opening = np.array([c_ * along[0] - s_ * along[1], s_ * along[0] + c_ * along[1], 0.0])
+            described = {**part, "opening": opening}
+            g = plan_grasp(described, seat, pose, fixture)
+            q = solve(g.T_pick, q_ref, g.flip_ok)
+            back = g.T_pick.copy()
+            back[:3, 3] -= g.approach * g.retreat
+            if q is not None and solve(back, q, g.flip_ok) is not None:
+                if os.environ.get("RC_TRACE") == "1":
+                    print(f"   TRACE standing bolt {gap * 1000:.0f} mm from the block: the fingers open along its face", flush=True)
+                return g, described
+        return g0, part
     if part["shape"] not in ("nut", "washer") or abs(part["T"][2, 2]) < 0.8:
         return g0, part
 
@@ -441,12 +466,22 @@ HEAD_FALL = int(os.environ.get("RC_HEAD_FALL", "3"))            # steps the hand
 # next to its neighbours
 LYING_ROLL = os.environ.get("RC_LYING_ROLL", "1") == "1"         # a lying bolt beside the block is taken with the hand rolled away from it
 ROLLED_CLEAR = float(os.environ.get("RC_ROLLED_CLEAR", "-0.006"))
+# A pick held back this near the grasp is taken where the hand stands (the shank is between the pads): by grasp kind,
+# metres, times RC_PICK_SHORT (0 turns it off). Standing, the pads are meant to stop 8 mm above the head: there is room.
+PICK_SHORT = float(os.environ.get("RC_PICK_SHORT", "1.0"))
+# (a leaning bolt: under wider variation the hand was held back 2 mm from the grasp, a finger on the table, and
+# the job given up with the bolt between the pads; 5-7 mm short it may not be between them)
+PICK_SHORT_BY = {"bolt on its head": 0.016, "bolt leaning": float(os.environ.get("RC_PICK_SHORT_LEAN", "0.0"))}   # leaning: off (the bolt was then stood in the tray with the hand pressed on the block)
+# the hand backs off this far first, so that nothing is pressed while the pads close (a leaning bolt sits near the
+# pads' ends: there the hand only stops pushing)
+PICK_SHORT_BACK = {"bolt on its head": 0.004, "bolt leaning": 0.001}
 ROLLED_SHORT = float(os.environ.get("RC_ROLLED_SHORT", "0.0"))      # (off: closing where a rolled grasp stops short took nothing in the one case tried)
 LYING_ROLL_BELOW = float(os.environ.get("RC_LYING_ROLL_BELOW", "-0.004"))   # when the square grasp's modelled room at the block is below this
 REACH_RESTAGE = os.environ.get("RC_REACH_RESTAGE", "1") == "1"   # a lying bolt for a hole that is out of reach is moved first
 LEAN_BALANCE = os.environ.get("RC_LEAN_BALANCE", "1") == "1"     # a leaning bolt for the tray is taken at its balance point
 # (the M24 and M30 only: with true positions the turn won 4 runs of the M24 next to a standing M30 and lost 7 of
 # the M16, whose shorter shank leaves a turned finger no room between wall and table)
+HEAD_NEAR = float(os.environ.get("RC_HEAD_NEAR", "0.0"))        # a standing bolt nearer the block than this is taken with the fingers along the block's face (0: never)
 LEAN_TURN_FROM = float(os.environ.get("RC_LEAN_TURN_FROM", "0.020"))
 LEAN_TURN_RETRY = os.environ.get("RC_LEAN_TURN_RETRY", "1") == "1"   # after a stopped pick of a leaning bolt, the next try is with the hand turned
 LEAN_TURN_BELOW = float(os.environ.get("RC_LEAN_TURN_BELOW", "-0.025"))   # (modelled overlap of the square approach with a neighbour: stopped at -31, -31, -47 and -43 mm, passed at -17)
@@ -516,6 +551,17 @@ def move(arm, q_goal, grip, tol=0.004, settle=0.0, speed=1.0, max_steps=120, lea
         if stuck >= 5:
             return False
     return False
+
+
+# Steps of the straight final approaches (the hand follows the line a waypoint a step: this is its speed), and how
+# near and how still the hand must be before the pads close on a part or open over the tray.
+PICK_LINE = float(os.environ.get("RC_PICK_LINE", "0.012"))          # m a step down to a part
+TRAY_LINE = float(os.environ.get("RC_TRAY_LINE", "0.012"))          # m a step down into the tray
+SEAT_LINE = float(os.environ.get("RC_SEAT_LINE", "0.012"))          # m a step down to a hole, pocket or bolt
+PICK_TOL = float(os.environ.get("RC_PICK_TOL", "0.003"))            # rad from the grasp
+PICK_STILL = float(os.environ.get("RC_PICK_STILL", "0.15"))         # rad/s
+TRAY_TOL = float(os.environ.get("RC_TRAY_TOL", "0.006"))
+TRAY_STILL = float(os.environ.get("RC_TRAY_STILL", "0.3"))
 
 
 def straight(q_from, T_to, step=0.012):
@@ -654,8 +700,8 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
     if ok:
         stage = "descent"
         q_pick = solve(g.T_pick, arm.target, g.flip_ok) if q_pick is None else q_pick
-        down = straight(arm.target, kin.palm(q_pick)) or [q_pick]     # with the orientation the grasp was solved with
-        ok = yield from travel(arm, down, g.open, tol=0.012, last_tol=0.003, settle=0.15, chase=True)
+        down = straight(arm.target, kin.palm(q_pick), PICK_LINE) or [q_pick]     # with the orientation the grasp was solved with
+        ok = yield from travel(arm, down, g.open, tol=0.012, last_tol=PICK_TOL, settle=PICK_STILL, chase=True)
     if not ok:
         obs = yield arm.hold(), g.open
         short = float(np.linalg.norm(kin.palm(np.asarray(obs["joint_pos"], float))[:3, 3] - g.T_pick[:3, 3]))
@@ -667,6 +713,20 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
     if not ok and stage == "descent" and getattr(g, "rolled", False) and short < ROLLED_SHORT:
         ok = True                                             # rolled, a finger meets the table a few millimetres early: the shank is between the pads
         log(f"{g.kind}: closing there, at step {step()}")
+    if not ok and stage == "descent" and not getattr(g, "rolled", False) and short < PICK_SHORT * PICK_SHORT_BY.get(g.kind, 0.0):
+        here = kin.palm(np.asarray(obs["joint_pos"], float))
+        off = g.T_pick[:3, 3] - here[:3, 3]
+        along = float(off @ g.approach)
+        aside = float(np.linalg.norm(off - g.approach * along))
+        if along > -0.001 and aside < 0.003:                  # short along the way down, not beside it
+            away = PICK_SHORT_BACK.get(g.kind, 0.004)
+            back = here.copy()
+            back[:3, 3] -= g.approach * away
+            q_back, found = kin.ik(back, np.asarray(obs["joint_pos"], float))
+            if found:
+                yield from move(arm, q_back, g.open, tol=0.002, max_steps=8)
+                ok = True
+                log(f"{g.kind}: held back {short * 1000:.0f} mm from the grasp; backed off {away * 1000:.0f} mm and closing there, at step {step()}")
     if not ok:
         return "failed: could not get to the part"
     last = None
@@ -1143,6 +1203,7 @@ PRESS_UP_TO = float(os.environ.get("RC_PRESS_UP_TO", "0.026"))      # bolts no t
 PRESS_DEPTH = float(os.environ.get("RC_PRESS_DEPTH", "0.0015"))     # how far below the head's top the pads are asked to go
 PRESS_STEPS = int(os.environ.get("RC_PRESS_STEPS", "8"))
 HANG_FROM = float(os.environ.get("RC_HANG_FROM", "0.020"))          # only bolts at least this thick (the M16 goes in carried from every start tried, and more exactly)
+HANG_TIGHT = float(os.environ.get("RC_HANG_TIGHT", "0.006"))       # only where the hole is at most this much wider than the shank
 HANG_SAFE = float(os.environ.get("RC_HANG_SAFE", "0.045"))          # room inside the safety limits a hang pose needs, at it and above it (with 0.018 and 0.03 the way there stalled)
 HANG_SAFE_LOW = float(os.environ.get("RC_HANG_SAFE_LOW", "0.014"))  # the same at the low pose
 HANG_SELF = float(os.environ.get("RC_HANG_SELF", "0.012"))          # the held bolt's modelled room from the arm itself at a hang pose
@@ -1164,6 +1225,8 @@ def _hang_release(g, part, seat):
         return False                                          # through a washer: carried down (hanging, 22 of 29 losses were these)
     if part["diameter"] < HANG_FROM:
         return False
+    if float(seat.get("diameter") or 0.0) - part["diameter"] > HANG_TIGHT:
+        return False                                          # a hole much wider than the shank: carried down
     if HANG == "auto":
         # measured with true positions and the fixture reported 0, 1.7 and 3.2 mm off (92 leaning-bolt runs each):
         # leaning bolts 91/77/74% carried down against 94/91/94% hanging; the M30 from any start 92/83/92% against
@@ -1187,7 +1250,10 @@ def _tip_release(g, part, seat):
     return TIP_RELEASE == "all" or (TIP_RELEASE == "leaning" and g.kind == "bolt leaning" and part["diameter"] < 0.028)
 
 
-SEAT_FIRST = os.environ.get("RC_SEAT_FIRST", "1") == "1"          # look at the hole before taking a bolt whose grasp hides it on arrival
+# Look at the hole before taking a bolt whose grasp hides it on arrival. Off: with the hanging release the look added
+# two completions in 36 hard layouts but 64 steps and a less exact finish to every other one (83.9 against 88.1 points
+# when completed), and on the judged run four repetitions that were completed without it each lost about five points.
+SEAT_FIRST = os.environ.get("RC_SEAT_FIRST", "0") == "1"
 SEAT_LOOK_PLUMB = os.environ.get("RC_SEAT_LOOK_PLUMB", "0") == "1"   # the camera's axis vertical for that look, not the palm's (off: no gain measured)
 SEAT_FIRST_FROM = float(os.environ.get("RC_SEAT_FIRST_FROM", "0.020"))   # bolts at least this thick (the M16 has gone in from every start tried)
 
@@ -1466,6 +1532,28 @@ def drop_in_tray(arm, g, part, seat, fixture, log, step, others=None):
     return True
 
 
+def _centre_m30_head(arm, part, seat, shift):
+    """Let a hanging M30 land, then centre its head with the side pads before retreating."""
+    palm = kin.palm(arm.target)
+    if abs(palm[2, 2]) > 0.45 or abs(palm[2, 1]) > 0.2:
+        return
+    wide = kin.command_for_gap(part["across_flats"] / math.cos(math.pi / 6) + 0.012)
+    tight = kin.command_for_gap(part["across_flats"] - 0.001)
+    target = palm.copy()
+    target[2, 3] += np.clip(seat["top_z"] + 0.005 - pads_lowest(palm, wide), -0.019, 0.0)
+    across = _horizontal(palm[:3, 1])[:2]
+    # The seated head measured about 0.8 mm toward palm +y after closing at the nominal midpoint.
+    offset = across @ (seat["xy"] + shift - palm[:2, 3]) - 0.0008
+    target[:2, 3] += across * np.clip(offset, -0.004, 0.004)
+    q, found = kin.ik(target, arm.target)
+    if not found or kin.safety_margin(q)[0] < 0.02:
+        return
+    for i in range(5):
+        yield (arm.hold() if i < 3 else arm.toward(q, 0.4)), wide
+    for _ in range(6):
+        yield arm.toward(q, 0.4), tight
+
+
 def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     """Carry the held part to its seat and let go. Among the equivalent ways of presenting the part and the arm
     configurations that reach them, takes the one with the arm clear of table and fixture and the least travel."""
@@ -1638,9 +1726,11 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     if ok:
         T_release = kin.palm(q_rel)
         T_release[:2, 3] += shift
-        down = straight(arm.target, T_release) or [q_rel]       # into the tray too: a standing bolt goes down between walls and neighbours
+        plain = tray and seat.get("pose") != "standing"         # (a bolt being stood is set down as carefully as before)
+        down = straight(arm.target, T_release, TRAY_LINE if plain else (0.012 if tray else SEAT_LINE)) or [q_rel]   # into the tray too: a standing bolt goes down between walls and neighbours
         q_rel = down[-1]
-        ok = yield from travel(arm, down, g.closed, tol=0.012, last_tol=0.006 if tray else 0.0008, settle=0.3 if tray else 0.03, chase=True)
+        ok = yield from travel(arm, down, g.closed, tol=0.012, last_tol=(TRAY_TOL if plain else 0.006) if tray else 0.0008,
+                               settle=(TRAY_STILL if plain else 0.3) if tray else 0.03, chase=True)
         # held off the last fraction of a millimetre by the part touching its seat: that is arrival, not failure
         ok = ok or float(np.abs(arm.q_cmd - q_rel).max()) < 0.002
         if not ok and (not tray or seat.get("pose") == "standing"):   # (a bolt being stood up touches the tray floor first)
@@ -1686,6 +1776,8 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
                 went = yield from move(arm, q_low, g.closed, tol=0.002, speed=0.35, max_steps=40)
                 log(f"taken {(float(here[2, 3]) - float(kin.palm(arm.q_cmd)[2, 3])) * 1000:.0f} mm deeper{'' if went else ' (held back there)'}")
     log(f"at the seat: step {step()}")
+    if hang and g.kind == "bolt lying" and part["diameter"] >= 0.028 and not seat.get("washer", 0.0):
+        yield from _centre_m30_head(arm, part, seat, shift)
     # let go. In the tray a small opening is enough. At a hole or pocket open wide: a bolt that hangs a little askew
     # must not be left leaning on a pad (it wedged there, between pad and hole, and never dropped in)
     g.open = g.open if tray else 1.0
@@ -1920,6 +2012,8 @@ def run_jobs(arm, world, jobs, log=print):
         back = yield from look_from_home(arm, world, fixture, log, still)
         if not back:
             break
+        # (a job stopped before the pads closed is NOT tried again unless its part is seen: the same way down would be
+        # stopped by the same thing, the hand pressing on it once more for nothing)
         todo = [j for j in jobs if j["part"] in back
                 and not (len(j.get("ended", [])) >= 2 and j["ended"][-1] == j["ended"][-2] and j["ended"][-1].startswith("failed"))]
         if not todo:
