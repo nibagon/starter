@@ -42,7 +42,12 @@ class OfficialPerception:
     def locate_surveyed(self,obs,packet,*,failed_part=None,budget_seconds=8.):
         """Check an empty-hand survey. An explicitly rejected first grasp may name its actor."""
         from .official_survey import locate
-        return locate(self,obs,packet,budget_seconds,failed_part)
+        result=locate(self,obs,packet,budget_seconds,failed_part)
+        if self.check_corner_sources and result is not None and (
+                packet.get("check_corner_pose") or (not packet.get("goals") and
+                any(p["kind"] in ("bolt","washer") for p in result.get("parts",())))):
+            result["check_corner_pose"]=True
+        return result
 
     def locate_again(self,obs,expected,*,budget_seconds=5.):
         """Check original part identities against a fresh HOME_Q photograph in this episode."""
@@ -58,6 +63,16 @@ class OfficialPerception:
     split_touching_groups = False
     check_cropped_bolt_direction = False
     check_fixture_bolts = False
+    check_corner_sources = False
+    corner_poses = ((-.19, 0., 0., .52, 0., 0.),)
+
+    def locate_corner(self, obs, home_packet, *, budget_seconds=5.):
+        """Read a fresh wrist photograph against the retained first-look scene."""
+        if not self.check_corner_sources:
+            return None
+        from .official_corner_sources import locate
+        return locate(self, obs, home_packet, budget_seconds)
+
 
     def __init__(self,assets,weights):
         self._cpu_limits=bound_loaded_pools(cv2)
@@ -230,6 +245,20 @@ class OfficialPerception:
             from .official_fixture_bolts import revisit as check_face
             aligned = np.linalg.norm(camera.base_from_optical-goal_camera.base_from_optical) < .02
             check_face(self,parts,obs,live,goal,masks,cameras,lists,pose,fit["poor"],aligned,deadline)
+        packet = self._finish_parts(parts, obs, fit, pose, live, goal, masks, goal_masks, cameras,
+                                    goal_cameras, goal_pose, start, deadline)
+        if self.check_corner_sources and obs.get("step") == 0:
+            self._corner_home_packet = packet
+            self._corner_scene = (getattr(self, "_survey_serial", 0) + 1, tuple(parts),
+                                  (obs, fit, pose, live, goal, masks, goal_masks, cameras, goal_cameras, goal_pose))
+            from .official_corner_sources import needs_verification
+            if needs_verification(self, packet, parts, lists, cameras):
+                packet["check_corner_pose"] = True
+        return packet
+
+    def _finish_parts(self, parts, obs, fit, pose, live, goal, masks, goal_masks, cameras,
+                      goal_cameras, goal_pose, start, deadline):
+        camera, goal_camera = cameras[0], goal_cameras[0]
         parts.sort(key=lambda p:(p["kind"],p["catalogue"],float(p["pos"][0]),float(p["pos"][1])))
         for i,p in enumerate(parts):
             p["id"]=f'{p["kind"]}_{i}'

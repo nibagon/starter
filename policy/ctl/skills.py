@@ -107,6 +107,18 @@ def _within_reach(g, fixture):
     return best
 
 
+# THIN_TIP (CAREFUL): a lying bolt with a shank under 20 mm is not taken by its tip with the hand turned about the
+# bolt where it lies. Beside the block (M16x50 lying along its -y face, 6.5 cm from it, head toward +x) the turned
+# variants were the only ones within reach; the pads, tilted 30 degrees, pushed the shank 3 mm aside and closed on
+# nothing, and the job reported done with the bolt on the table: 6 of 16 cells with a turned variant, none of 64 with
+# an unturned one (true poses). Without them the bolt is moved to open table first (_one_job, restage).
+THIN_TIP = os.environ.get("RC_THIN_TIP", "0") == "1"
+try:
+    THIN_TIP_BELOW = float(os.environ.get("RC_THIN_TIP_BELOW", "0.020"))   # shank diameter (m) under which it applies
+except ValueError:
+    THIN_TIP_BELOW = 0.020
+
+
 def plan_grasp(part, seat, pose="", fixture=None):
     """Choose how to take a part from the table for a given destination (pose "standing": a bolt to be left on its head)."""
     T, shape = part["T"], part["shape"]
@@ -124,6 +136,8 @@ def plan_grasp(part, seat, pose="", fixture=None):
             if from_tip > 0.024 and from_tip + kin.PAD_HALF_WIDTH + 0.004 > L:
                 continue
             for lean_deg, turn_deg in ((50, 0), (65, 0), (50, -30), (50, 30), (65, -30), (65, 30), (35, 0), (35, -30), (35, 30)):
+                if turn_deg and THIN_TIP and CAREFUL and d < THIN_TIP_BELOW and not part.get("tip_turn_ok"):
+                    continue                                  # (THIN_TIP: not where it lies; _one_job moves it first)
                 lean = math.radians(lean_deg)
                 about = _about(a, math.radians(turn_deg))
                 approach = about @ _unit(_horizontal(a) * math.cos(lean) - UP * math.sin(lean))
@@ -753,7 +767,44 @@ LEAN_RETREAT_NOT = os.environ.get("RC_LEAN_RETREAT_NOT", "front")   # ... unless
 LEAN_RETREATS_SMALL = _lengths("RC_LEAN_RETREATS_SMALL", (0.06, 0.05, 0.04, 0.03, 0.02))
 
 
-def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, home_first=False):
+# REACH_NEAR: a part straight in front of the robot (base x 0.33-0.39, abs(y) < 0.1, under the hand's start pose) is
+# refused as "out of reach" by a hand that points straight down: wrist 1 then sits 117 mm nearer the robot than the
+# hand, and the forearm would have to fold beyond the elbow's range (-160 deg; the grasp of a flat washer at
+# (0.372, 0) asks for -160.0, the place over a bolt standing there for -159.8 and more). With the wrist the OTHER way
+# round (wrist 1 half a turn on, wrist 2 at -90 instead of +90 deg, wrist 3 half a turn on) the same hand pose has
+# wrist 1 117 mm BEYOND the hand and the elbow at -136 deg, 23 cm inside the limits. The usual starting points for
+# the inverse kinematics never find it (none of them turns wrist 2 over). Asked only where the refusal stands today:
+# in pick() for a hand that points down, when every usual starting point has failed and the job is at its last try;
+# in place() when no pose was found at all (not for the tray, which has its own rescue), and for a part that was
+# itself taken this way. Off unless set (RC_REACH_NEAR=1 or the module attribute; read when used).
+REACH_NEAR = os.environ.get("RC_REACH_NEAR", "0") == "1"
+# ... and, where a washer whose seat asks for the other wrist cannot be taken that way where it lies: taken the usual
+# way and the wrist turned over on the way to the seat. Off: with the hand upside down on the way the washer slid
+# along the pads (let go 23 mm above the bolt's face; M16 on M16 lost 3 of 3). Without it the job fails as today.
+REACH_NEAR_TURN = os.environ.get("RC_REACH_NEAR_TURN", "0") == "1"
+# ... and the two ways that put a washer down again: set down within the usual reach when the other wrist has no room
+# at its seat (stage_near), and let go and taken again with the other wrist when its seat is refused with the washer
+# in the hand. Off: with REACH_NEAR alone the only new things are the pick with the other wrist at a job's last
+# asking, and that part carried to its seat with that wrist kept; a seat refused with a washer in the hand fails as
+# today. (Read when used.)
+REACH_NEAR_STAGE = os.environ.get("RC_REACH_NEAR_STAGE", "0") == "1"
+
+
+def _other_wrist(q):
+    """Starting points for the inverse kinematics with the wrist the other way round."""
+    out = []
+    for turn4 in (math.pi, -math.pi):
+        for turn6 in (math.pi, -math.pi):
+            s_ = np.array(q, float)
+            s_[3] += turn4
+            s_[4] = -s_[4]
+            s_[5] += turn6
+            if np.all(s_ > kin.Q_LOW + 0.3) and np.all(s_ < kin.Q_HIGH - 0.3):
+                out.append(s_)
+    return out
+
+
+def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, home_first=False, other_wrist=False):
     """To the part with the pads pre-shaped, close, and note where the part sits in the hand.
     relook(obs) -> a better Grasp or None: asked once, with the hand at rest above the part (a second look).
     look: palm poses to take that look from when the grasp's own stand-off does not point the camera down."""
@@ -778,6 +829,8 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
     small = g.width < 0.020
     backs = [g.retreat] + ([r for r in (LEAN_RETREATS_SMALL if small else LEAN_RETREATS) if r < g.retreat - 1e-6]
                            if CAREFUL and LEAN_RETREAT and g.kind == "bolt leaning" else [])
+    if other_wrist == "only" and REACH_NEAR:                  # (asked for with the wrist the other way round, and no other)
+        backs = []
     limits = set()
     for back in backs:
         if back != g.retreat and not small and ((LEAN_RETREAT_AT and not any(LEAN_RETREAT_AT in n for n in limits))
@@ -803,6 +856,27 @@ def pick(arm, g, log, step, fixture=None, relook=None, others=None, look=None, h
                 log(f"{g.kind}: no room for the stand-off {g.retreat * 100:.0f} cm back; taken from {back * 100:.0f} cm, at step {step()}")
                 g.retreat = back
             break
+    if q_pick is None and other_wrist and REACH_NEAR and float(g.approach[2]) < -0.9:
+        # (REACH_NEAR) every usual configuration refused: the same grasp with the wrist the other way round
+        above = g.T_pick.copy()
+        above[:3, 3] -= g.approach * g.retreat
+        found = None
+        for seed in _other_wrist(kin.HOME_Q) + _other_wrist(arm.target):
+            q_a = solve(above, seed, g.flip_ok)
+            q_p = None if q_a is None else solve(g.T_pick, q_a, g.flip_ok)
+            if q_p is None or float(q_p[4]) * float(kin.HOME_Q[4]) > 0.0:
+                continue
+            room = min(clear.clearance(q_p, fixture)[0], clear.clearance(q_a, fixture)[0])
+            if room <= 0.003:
+                continue
+            cost = float(np.abs(q_a - kin.HOME_Q).max())
+            if found is None or cost < found[0] - 1e-9:
+                found = (cost, q_a, q_p, room)
+        if found is not None:
+            _, q_above, q_pick, room = found
+            g.other_wrist = True
+            log(f"{g.kind}: {'taken again' if other_wrist == 'only' else 'out of reach with the wrist the usual way round (the elbow range); taken'} "
+                f"with the wrist the other way round (room {room * 1000:.0f} mm), at step {step()}")
     if q_pick is None:
         return "failed: the grasp is out of reach"
     way = route(arm.target, q_above, fixture, command=g.open, others=others)
@@ -1202,6 +1276,132 @@ def relay(arm, world, name, part, g, fixture, others, log):
     return None
 
 
+def _wrist_turned(q):
+    """Whether the wrist is the other way round from the start pose's (REACH_NEAR)."""
+    return float(q[4]) * float(kin.HOME_Q[4]) < 0.0
+
+
+def _seat_room_as_held(arm, g, part, seat, fixture):
+    """(REACH_NEAR) The most room the arm's body has, inside the limits too, over the ways of letting the held part go
+    at its seat with the wrist the way it now is; None when no such pose is found."""
+    turned, best = _wrist_turned(arm.target), None
+    try:
+        options = release_options(g, part, seat, fixture)
+    except NotImplementedError:
+        return None
+    for T_release, pre, *_ in options:
+        T_over = T_release.copy()
+        T_over[2, 3] += pre
+        for seed in _seeds(arm.target) + (_other_wrist(kin.HOME_Q) if turned else [kin.HOME_Q]):
+            q_over, ok = kin.ik(T_over, seed)
+            if not ok:
+                continue
+            q_rel, ok = kin.ik(T_release, q_over)
+            if not ok or _wrist_turned(q_rel) != turned:
+                continue
+            room = min(clear.clearance(q_over, fixture)[0], clear.clearance(q_rel, fixture)[0])
+            best = room if best is None else max(best, room)
+        if best is not None and best > 0.03:
+            break
+    return best
+
+
+def _to_usual_wrist(arm, fixture, others, grip):
+    """(REACH_NEAR) With the hand empty, back to the start pose when the wrist is the other way round, so that what
+    comes next is planned from the usual configuration."""
+    if not _wrist_turned(arm.target):
+        return
+    up = raised(arm.target, 0.08)
+    if up is not None and clear.clearance(up, fixture)[0] > 0.0:
+        yield from move(arm, up, grip, tol=0.03, max_steps=40)
+    free = lambda a, b: path_clear(a, b, fixture, command=grip, others=others) > 0.015
+    yield from travel(arm, route(arm.target, kin.HOME_Q.copy(), fixture, command=grip, others=others), grip, tol=0.05, last_tol=0.02, free=free)
+
+
+def stage_near(arm, world, name, part, g, fixture, others, log):
+    """(REACH_NEAR) A flat washer in the hand, taken from in front of the robot with the wrist the other way round,
+    whose seat that wrist cannot serve: set down again a little way off, where the hand reaches it the usual way.
+    Returns None when done (the world then knows where it lies, and the arm is back at its start pose), else why not."""
+    held = held_spheres(g, part)
+    now = kin.palm(arm.target) @ g.T_palm_part                # the washer where it lies, between the pads
+    r = 0.5 * part["outer_diameter"]
+    best = None
+    for dist in (0.07, 0.10, 0.13, 0.17, 0.21, 0.26):
+        for k in range(12):
+            way = np.array([math.cos(k * math.pi / 6), math.sin(k * math.pi / 6)])
+            T_part = now.copy()
+            T_part[:2, 3] = now[:2, 3] + dist * way
+            T_part[2, 3] = TABLE + 0.5 * part["thickness"]
+            if _spot_room([T_part[:3, 3]], fixture, others) < r + 0.06:     # the open fingers need room on both sides later
+                continue
+            try:
+                usual = plan_grasp({**part, "T": T_part}, {"kind": "tray"}, "", fixture)
+            except (NotImplementedError, KeyError):
+                continue
+            above = usual.T_pick.copy()
+            above[:3, 3] -= usual.approach * usual.retreat
+            room = None
+            for seed in _seeds(kin.HOME_Q):
+                q_a = solve(above, seed, usual.flip_ok)
+                q_p = None if q_a is None else solve(usual.T_pick, q_a, usual.flip_ok)
+                if q_p is not None and not _wrist_turned(q_p):
+                    room_ = min(clear.clearance(q_p, fixture)[0], clear.clearance(q_a, fixture)[0])
+                    room = room_ if room is None else max(room, room_)
+            if room is None or room < 0.02:                   # two centimetres inside every limit, the usual way
+                continue
+            T_put = T_part @ np.linalg.inv(g.T_palm_part)
+            T_put[2, 3] += 0.002
+            T_over = T_put.copy()
+            T_over[2, 3] += 0.06
+            q_over, ok = kin.ik(T_over, arm.target)
+            if not ok:
+                continue
+            q_put, ok = kin.ik(T_put, q_over)
+            if not ok or min(clear.clearance(q_put, fixture)[0], clear.clearance(q_over, fixture)[0]) < 0.01:
+                continue
+            if best is None or room > best[0]:
+                best = (room, T_part, q_over, q_put)
+        if best is not None:
+            break
+    if best is None:
+        return "no spot within the usual reach to move the washer to"
+    room, T_part, q_over, q_put = best
+    up = raised(arm.target, 0.06)
+    if up is not None:
+        yield from move(arm, up, g.closed, tol=0.02, max_steps=40)
+    free = lambda a, b: path_clear(a, b, fixture, command=g.held, held=held, others=others) > 0.015
+    okay = yield from travel(arm, route(arm.target, q_over, fixture, command=g.held, held=held, others=others), g.closed, tol=0.05, last_tol=0.01, free=free)
+    obs = yield arm.hold(), g.closed
+    in_hand = lambda o: getattr(g, "reading", None) is None or o["gripper"] >= g.reading - 0.05   # else the pads have closed past it
+    if okay and in_hand(obs):
+        down = straight(arm.target, kin.palm(q_put)) or [q_put]
+        yield from travel(arm, down, g.closed, tol=0.012, last_tol=0.004, settle=0.1, chase=True)
+        obs = yield arm.hold(), g.closed
+        # arrival is judged by where the joints really are: the palm within 4 mm of the pose across the table and
+        # within 5 mm of it in height, either way
+        at, want = kin.palm(np.asarray(obs["joint_pos"], float)), kin.palm(q_put)
+        okay = float(np.linalg.norm(at[:2, 3] - want[:2, 3])) < 0.004 and abs(float(at[2, 3] - want[2, 3])) < 0.005
+        if okay:                                              # where the washer was really let go: under the hand as it stands
+            T_part = T_part.copy()
+            T_part[:2, 3] = (at @ g.T_palm_part)[:2, 3]
+    else:
+        okay = False
+    okay = okay and in_hand(obs)
+    for _ in range(5):
+        yield arm.hold(), g.open
+    yield from _to_usual_wrist(arm, fixture, others, g.open)
+    if not okay:                                              # let go somewhere else: where it lies is not known
+        yield from look_from_home(arm, world, fixture, log, others)
+        return "failed: the washer was let go on the way to the table"
+    note = ""
+    if hasattr(world, "set_pose"):
+        world.set_pose(name, T_part)
+    else:
+        note = f"; it lies {np.linalg.norm(world.part(name)['T'][:2, 3] - T_part[:2, 3]) * 1000:.0f} mm from where expected"
+    log(f"{name}: set down at {np.round(T_part[:2, 3], 3)}, within the usual reach (room {room * 1000:.0f} mm), at step {world.step()}{note}")
+    return None
+
+
 def restage(arm, world, name, part, fixture, others, log):
     """Move a lying bolt to where it can be taken by its tip: from above, then down again at a free spot, tip toward
     the robot. Returns None when done (the world then knows where it lies), else why not."""
@@ -1209,10 +1409,15 @@ def restage(arm, world, name, part, fixture, others, log):
     g = plan_grasp(part, tray, "")
     if CAREFUL and RESTAGE_ROLL and fixture is not None:     # beside the block: the hand rolled away from it, as for the tray
         try:
-            g = choose_grasp({k: v for k, v in part.items() if k != "roll"}, tray, "", fixture, others, arm.target)[0]
+            g, described_ = choose_grasp({k: v for k, v in part.items() if k != "roll"}, tray, "", fixture, others, arm.target)
+            g.roll_by = float(described_.get("roll") or 0.0)   # (how far the hand is rolled about the bolt: see THIN_TIP below)
         except (NotImplementedError, KeyError):
             pass
     floor = ROLLED_CLEAR if CAREFUL and getattr(g, "rolled", False) else 0.0
+    # (THIN_TIP) taken with the hand rolled away from the block, the bolt was to be put down with the hand rolled too:
+    # a finger in the table by the model at every spot, "no spot to move the bolt to". It is then laid down turned
+    # back about its own axis, the hand square.
+    roll = float(getattr(g, "roll_by", 0.0) or 0.0) if THIN_TIP and CAREFUL and getattr(g, "rolled", False) else 0.0
     q_pick = solve(g.T_pick, arm.target, g.flip_ok)
     if q_pick is None:
         return "failed: the bolt is out of reach from above too"
@@ -1240,6 +1445,18 @@ def restage(arm, world, name, part, fixture, others, log):
             T_palm = T @ np.linalg.inv(guess)
             T_palm[2, 3] += 0.002
             q_put, ok = kin.ik(T_palm, q_pick)
+            if roll and (not ok or clear.clearance(q_put, fixture, command=g.open, others=others or None)[0] < floor):
+                for back in (-roll, roll):                    # (the sense that brings the hand upright is the one that clears)
+                    T_back = T.copy()
+                    T_back[:3, :3] = _about(_unit(_horizontal(T[:3, 0])), back) @ T[:3, :3]
+                    T_back[2, 3] += 0.002                     # (a corner of the head may now be what is lowest)
+                    T_palm = T_back @ np.linalg.inv(guess)
+                    T_palm[2, 3] += 0.002
+                    q_put, ok = kin.ik(T_palm, q_pick)
+                    if ok and clear.clearance(q_put, fixture, command=g.open, others=others or None)[0] >= 0.0:
+                        T = T_back
+                        break
+                    ok = False
             if not ok or clear.clearance(q_put, fixture, command=g.open, others=others or None)[0] < floor:
                 continue
             cost = float(np.linalg.norm(centre[:2] - now[:2, 3]))
@@ -1865,7 +2082,7 @@ def _centre_m30_head(arm, part, seat, shift):
         yield arm.toward(q, 0.4), tight
 
 
-def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
+def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None, turn_wrist=False):
     """Carry the held part to its seat and let go. Among the equivalent ways of presenting the part and the arm
     configurations that reach them, takes the one with the arm clear of table and fixture and the least travel."""
     held = held_spheres(g, part)
@@ -1878,9 +2095,10 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     need = BLOCK_TOP + 0.03 + 0.07 + kin.tip_reach(g.held)             # palm height with room for what hangs below a downward hand
     refused = {}
 
-    def select(allow_hang=True, every=None):
+    def select(allow_hang=True, every=None, wrists=False):
         """The best release pose from where the arm now stands: (cost, q_over, q_rel, free, trip, mode, hang_drop) or None.
-        every: a list that is given all of them."""
+        every: a list that is given all of them. wrists (REACH_NEAR): "keep" only poses with the wrist the way it now
+        is (a part taken with the wrist the other way round is carried without a turn); True also the other way."""
         best = None
         for T_release, pre, *extra in options:
             mode = extra[1] if len(extra) > 1 else ""
@@ -1888,13 +2106,22 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
                 continue
             T_over = T_release.copy()
             T_over[2, 3] = max(T_release[2, 3], need) if tray else T_release[2, 3] + pre
-            for seed in (_seeds(arm.target) if not tray else [arm.target]):
+            more = []
+            if wrists == "keep":                              # the same wrist, also as found from the start pose
+                more = _other_wrist(kin.HOME_Q) if _wrist_turned(arm.target) else [kin.HOME_Q]
+            elif wrists:
+                more = _other_wrist(arm.target) + _other_wrist(kin.HOME_Q) + [kin.HOME_Q]
+            for seed in ((_seeds(arm.target) if not tray else [arm.target]) + more):
                 q_over, ok = kin.ik(T_over, seed)
                 if not ok:
                     continue
                 q_rel, ok = kin.ik(T_release, q_over)
                 if not ok:
                     continue
+                if wrists == "keep" and (_wrist_turned(q_over) != _wrist_turned(arm.target) or _wrist_turned(q_rel) != _wrist_turned(arm.target)):
+                    continue                                  # the wrist would turn over with the part in the hand
+                if wrists == "keep" and min(clear.clearance(q_over, fixture)[0], clear.clearance(q_rel, fixture)[0]) < 0.012:
+                    continue                                  # no room for the arm with the wrist this way round: not a pose to go to
                 free = clear.clearance(q_rel, fixture)[0]
                 if others:                                       # the fingers must also stay off whatever already lies near the seat
                     free = min(free, clear.clearance(q_rel, None, command=g.open, others=others)[0])   # as wide as the hand will open there
@@ -1947,10 +2174,27 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
         return best
 
     poses = []
-    best = select(every=poses)
+    # (REACH_NEAR) taken with the wrist the other way round: carried to its seat with that wrist and no other. Not for
+    # the tray, whose poses are asked from where the arm stands as before.
+    keep = REACH_NEAR and getattr(g, "other_wrist", False) and not tray
+    best = select(every=poses, wrists="keep" if keep else False)
+    if best is None and REACH_NEAR and REACH_NEAR_TURN and turn_wrist and not tray and not keep:
+        # (REACH_NEAR) no pose over the seat with the wrist as it is, and the part could not be taken with the wrist
+        # the other way round: the wrist is turned over on the way, with the part in the hand (it sits less exactly)
+        best = select(every=poses, wrists=True)
+        if best is not None:
+            log(f"the seat is out of reach with the wrist the usual way round (the elbow range); the wrist turned the other way "
+                f"round on the way, at step {step()}")
     if best is None:
         return "failed: the seat is out of reach"
     _, q_over, q_rel, free, trip, mode, hang_drop = best
+
+    def turns(w):
+        """(REACH_NEAR) Whether a way would turn the wrist over with the part in the hand."""
+        return keep and any(_wrist_turned(q_) != _wrist_turned(arm.target) for q_ in w)
+
+    if keep and turns(route(arm.target, q_over, fixture, command=g.held, held=held, others=others)):
+        return "failed: the seat is out of reach"             # (nothing has been lifted yet)
     if refused and mode != "hang":
         log(f"no hang pose to be had ({', '.join(f'{k} {v}' for k, v in sorted(refused.items()))}): carried down")
     # first straight up, until the part clears the table whichever way it is then turned
@@ -1972,6 +2216,8 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
     def way_ok(w, q_o, q_r, m):
         """Room inside the safety limits all along; for a hang pose also the held bolt clear of the arm itself."""
         if min(way_room(arm.target, w), way_room(q_o, [q_r])) < WAY_ROOM:
+            return False
+        if turns(w):
             return False
         if m == "hang":
             legs_ = [arm.target] + list(w)
@@ -2012,6 +2258,8 @@ def place(arm, g, part, seat, fixture, log, step, others=None, reseat=None):
                 mode, hang_drop = "", 0.0
                 way = route(arm.target, q_over, fixture, command=g.held, held=held, others=others)
                 log(f"the way to the pose for hanging is not clear ({clear_way * 1000:.0f} mm): carried down")
+    if turns(way):                                            # (REACH_NEAR) the only way left turns the wrist: not gone
+        return "failed: could not get to the seat"
     log(f"place: clearance at the seat {free * 1000:.0f} mm, joint travel {trip:.2f} rad, {len(way)} leg(s)")
     free = lambda a, b: path_clear(a, b, fixture, command=g.held, held=held, others=others) > 0.015
     ok = yield from travel(arm, way, g.closed, tol=0.06, last_tol=0.05 if tray else 0.01, free=free, halt=(mode == "hang"))
@@ -2549,6 +2797,15 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
             if why is None:
                 return "lay it down first"
             log(f"{name}: {why}; trying it where it lies, at step {world.step()}")
+    if (THIN_TIP and CAREFUL and g.kind == "bolt lying, by the tip" and part["diameter"] < THIN_TIP_BELOW and not part.get("tip_turn_ok")):
+        reach = _within_reach(g, fixture)
+        if reach is None or reach < TIP_ROOM_MIN:             # it could not be moved, or has been: the turned variants after all
+            try:
+                g, part = choose_grasp({**part, "tip_turn_ok": True}, seat, job.get("pose") or "", fixture, others, arm.target,
+                                       turned=bool(job.get("turned")))
+                log(f"{name}: by the tip with the hand turned about it after all, at step {world.step()}")
+            except (NotImplementedError, KeyError):
+                pass
     if (SEAT_FIRST and g.kind == "bolt leaning" and seat["kind"] == "hole_vertical" and job.get("seat") and hasattr(world, "refine_seat")
             and part["diameter"] >= SEAT_FIRST_FROM and "seat_shift" not in job):
         job["seat_shift"] = None
@@ -2577,7 +2834,11 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     look = None
     if relook is not None and part["shape"] == "nut" and abs(part["T"][2, 2]) < 0.5:
         look = camera_over(part["T"][:3, 3])              # a nut on edge is looked at from straight above first
-    status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job))
+    # (REACH_NEAR: the wrist the other way round only at the job's last try, after the look from the side and the
+    # second asking have left the refusal standing)
+    last_try = REACH_NEAR and (bool(job.get("reach_now")) or not (CAREFUL and REACH_TURN))
+    status = yield from pick(arm, g, log, world.step, fixture, relook, others, look, home_first=("seat_shift" in job),
+                             other_wrist=last_try)
     if not status and hasattr(g, "verified_washer"):
         part = g.verified_washer
     if (EMPTY_CHECK or (EMPTY_SECOND and job.get("second"))) and not status and part["shape"] == "bolt":
@@ -2705,7 +2966,53 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
         if hasattr(world, "refine_seat") and job["seat"] and seat["kind"] in ("hole_vertical", "hex_pocket") and not job.get("seat_shift"):
             def reseat(obs, seat_id=job["seat"]):
                 return world.refine_seat(seat_id, obs)
+        if (REACH_NEAR and REACH_NEAR_STAGE and getattr(g, "other_wrist", False) and part["shape"] == "washer" and seat["kind"] != "tray"
+                and not job.get("staged_near")):
+            # taken with the wrist the other way round: can that wrist serve the seat too, with room inside the limits?
+            room_ = _seat_room_as_held(arm, g, part, seat, fixture)
+            if room_ is None or room_ < 0.012:
+                job["staged_near"] = True
+                shown = "none" if room_ is None else f"{room_ * 1000:.0f} mm"
+                log(f"{name}: its seat has no room for the wrist this way round ({shown}); set down within the usual reach first, at step {world.step()}")
+                why = yield from stage_near(arm, world, name, part, g, fixture, others, log)
+                if why is None:
+                    return "lay it down first"
+                if why.startswith("failed"):
+                    log(f"{name} -> {label}: {why} at step {world.step()}")
+                    return why
+                log(f"{name}: {why}; carried as it is, at step {world.step()}")
         status = yield from place(arm, g, part, seat, fixture, log, world.step, others, reseat)
+        if (REACH_NEAR and REACH_NEAR_STAGE and status == "failed: the seat is out of reach" and seat["kind"] != "tray"
+                and float(g.approach[2]) < -0.9 and not getattr(g, "other_wrist", False) and not job.get("rewristed")):
+            # nothing has been lifted yet (the refusal comes before the hand moves): the part is let go where it was
+            # taken and taken again with the wrist the other way round, which reaches the seat
+            job["rewristed"] = True
+            log(f"{name}: its seat is out of reach with the wrist the usual way round (the elbow range); let go and taken again "
+                f"with the wrist the other way round, at step {world.step()}")
+            for _ in range(6):
+                yield arm.hold(), g.open
+            up = raised(arm.target, 0.10)
+            if up is not None:
+                yield from move(arm, up, g.open, tol=0.03, max_steps=40)
+            again = yield from pick(arm, g, log, world.step, fixture, None, others, None, other_wrist="only")
+            if again is None:
+                # carried with that wrist and no other (place()): only when it has room at the seat inside the limits
+                room_ = _seat_room_as_held(arm, g, part, seat, fixture)
+                if room_ is not None and room_ >= 0.012:
+                    status = yield from place(arm, g, part, seat, fixture, log, world.step, others, reseat)
+                else:
+                    shown = "none" if room_ is None else f"{room_ * 1000:.0f} mm"
+                    log(f"{name}: its seat has no room for the wrist the other way round either ({shown}), at step {world.step()}")
+            elif again == "failed: the grasp is out of reach" and REACH_NEAR_TURN:   # not to be had that way where it lies: as before, and the wrist turned on the way
+                again = yield from pick(arm, g, log, world.step, fixture, None, others, None)
+                if again is None:
+                    status = yield from place(arm, g, part, seat, fixture, log, world.step, others, reseat, turn_wrist=True)
+                else:
+                    status = again
+            elif again == "failed: the grasp is out of reach":        # nothing touched since it was let go: the refusal stands as today
+                log(f"{name}: not to be taken with the wrist the other way round where it lies, at step {world.step()}")
+            else:
+                status = again
         if TRAY_RESCUE and seat["kind"] == "tray" and status in ("failed: could not get to the seat", "failed: the seat is out of reach"):
             why = status
             if (yield from drop_in_tray(arm, g, part, seat, fixture, log, world.step, others)):
@@ -2741,6 +3048,8 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
     if status != "done":
         for _ in range(4):                                # let go of whatever is in the hand, where it is
             yield arm.hold(), g.open
+        if REACH_NEAR and not last and getattr(g, "other_wrist", False):   # (only a job that went through the REACH_NEAR branch)
+            yield from _to_usual_wrist(arm, fixture, [s_ for spheres_ in placed.values() for s_ in spheres_], g.open)
         return status
     if (RESEAT and seat["kind"] == "hole_vertical" and part["shape"] == "bolt" and part["diameter"] <= RESEAT_UP_TO
             and float(seat.get("washer", 0.0)) == 0.0):
@@ -2751,6 +3060,9 @@ def _one_job(arm, world, job, placed, log, hand, last=False):
         return status
     if not last and seat["kind"] != "tray":      # back out the way we came before going for the next part
         yield from move(arm, g.q_retreat, g.open, tol=0.012)
+    # (only a job that went through the REACH_NEAR branch: the next part is planned from the usual configuration)
+    if REACH_NEAR and not last and getattr(g, "other_wrist", False):
+        yield from _to_usual_wrist(arm, fixture, [s_ for spheres_ in placed.values() for s_ in spheres_], g.open)
     return status
 
 

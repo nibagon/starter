@@ -92,6 +92,13 @@ RELIT_TASKS = {t for t in os.environ.get("RC_RELIT_TASKS", "2").split(",") if t}
 # bolt with a large nut or washer against its tip) and checks the direction of a bolt the wrist picture cuts off
 # (policy/see/official_touching_groups.py, official_bolt_direction.py). None by default.
 SPLIT_TASKS = {t for t in os.environ.get("RC_SPLIT_TASKS", "2").split(",") if t}
+# Tasks with the corner look: no camera sees the far -y corner of the table (or the strip under the hand) from the
+# start pose. With no job from the first look the hand goes to the poses the perception names (joint offsets from
+# the start pose; CORNER_POSES when it names none) and each look is read by its `locate_corner`. None by default.
+CORNER_TASKS = {t for t in os.environ.get("RC_CORNER_TASKS", "2").split(",") if t}
+CORNER_POSES = [[float(v) for v in pose.split(",")] for pose in os.environ.get("RC_CORNER_POSES", "-0.19,0,0,0.52,0,0").split(";") if pose.strip()]
+CORNER_MAX = 3                                                  # looks at most
+CORNER_PLAIN = os.environ.get("RC_CORNER_PLAIN", "0") == "1"    # a perception without `locate_corner`: the look is read as a first look
 RELIT_WAYS = os.environ.get("RC_RELIT_WAYS", "mean:110,mean:120,gamma:0.85,mean:130,mean:100,gain:1.25,gamma:0.7")
 RELIT_SECONDS = float(os.environ.get("RC_RELIT_SECONDS", "25"))   # no further reading once the first look has taken this long
 # The second attempt after NO job at all: looks from the start pose with the shoulder turned by these angles (rad),
@@ -104,6 +111,15 @@ RELIT_ALL = os.environ.get("RC_RELIT_ALL", "0") == "1"       # every later pictu
 
 def _has_job(packet):
     return any(g.get("part") and (g.get("seat") or g.get("on")) for g in (packet or {}).get("goals", []))
+
+
+def _fixture_of(world):
+    """The fixture as `world` has it, or None when its reading found none (a look from the start pose can then still
+    be taken; without this the second attempt ended on the missing fixture)."""
+    try:
+        return world.fixture()
+    except Exception:
+        return None
 
 
 def _named_only(packet, instruction):
@@ -474,6 +490,7 @@ class RCPolicy(Policy):
         self.stacks["see"][0].split_touching_groups = self.task in SPLIT_TASKS
         self.stacks["see"][0].check_cropped_bolt_direction = self.task in SPLIT_TASKS
         self.stacks["see"][0].check_fixture_bolts = self.task in SPLIT_TASKS
+        self.stacks["see"][0].check_corner_sources = self.task in CORNER_TASKS
         wanted = "alt" if self.task in ALT_TASKS else ("mesh" if self.task in MESH_TASKS else "see")
         if wanted == "alt" and self.task in ALT_MAIN_CTL_TASKS:
             wanted = "altsee"
@@ -507,11 +524,92 @@ class RCPolicy(Policy):
             self.action = next(self.skill)
             return
         jobs, world = self._plan(packet, t0)
+        if self._corner_wanted() and (not jobs or packet.get("check_corner_pose")):
+            self.skill = self._cornered(packet, world, t0, jobs)
+            try:
+                self.action = next(self.skill)
+            except StopIteration:                             # (no look could be taken and there is nothing to do)
+                self.skill = None
+            return
         if not jobs:
             jobs, world = self._reread(jobs, world, t0)
         if jobs:
             self.skill = self._run(self.arm, world, jobs)
             self.action = next(self.skill)
+
+    def _corner_wanted(self):
+        return (self.task in CORNER_TASKS and self.reads == "see"
+                and (CORNER_PLAIN or callable(getattr(self.vision, "locate_corner", None))))
+
+    def _corner(self, packet, world, t0):
+        """(CORNER_TASKS, no job from the looks so far) The hand, empty, goes to each pose from which the wrist camera
+        sees what no camera sees from the start pose; the perception reads that look with the packet of the first
+        one (`locate_corner`). Returns (jobs, world) of the first such packet that gives a job, or ([], `world`)."""
+        kin, arm, vision = self.kin, self.arm, self.vision
+        poses = getattr(vision, "corner_poses", None) or CORNER_POSES
+        for offsets in list(poses)[:CORNER_MAX]:
+            if getattr(self, "spent", 0.0) > ACT_BUDGET - LOOK_RESERVE:
+                break
+            try:
+                q = kin.HOME_Q.copy() + np.array([float(v) for v in offsets], float)
+            except (TypeError, ValueError):
+                continue
+            if q.shape != kin.HOME_Q.shape:
+                continue
+            q[0] = float(np.clip(q[0], kin.J1_RANGE[0] + 0.05, kin.J1_RANGE[1] - 0.05))
+            if kin.safety_margin(q)[0] < 0.05:
+                print(f"[rc] corner look: the pose {[round(float(v), 2) for v in offsets]} is too near a limit; not taken", flush=True)
+                continue
+            there = yield from self.skills.move(arm, q, 1.0, tol=0.004, settle=0.05, max_steps=80)
+            seen = None
+            for _ in range(3):
+                seen = yield arm.hold(), 1.0
+            if not there:
+                continue
+            try:
+                if callable(getattr(vision, "locate_corner", None)):
+                    other = vision.locate_corner(seen["raw"], packet)
+                else:                                         # (CORNER_PLAIN) read as a first look; the fixture of the first one
+                    other = _named_only(vision.observe(seen["raw"]), (self.record or {}).get("instruction"))
+                    if not (_has_job(other) and not other.get("unresolved")):
+                        other = None
+                    else:
+                        if getattr(self, "fixture_first", None):
+                            other = {**other, **self.fixture_first}
+                        other["survey"] = False
+                        other.pop("survey_poses", None)
+            except Exception as exc:                          # a failed look must not cost the repetition
+                print(f"[rc] corner look failed: {type(exc).__name__}: {exc}", flush=True)
+                other = None
+            if other is None:
+                continue
+            step = getattr(self.world, "step_index", 0)
+            try:
+                jobs, other_world = self._plan(other, t0)
+            except Exception as exc:                          # a reading that cannot be planned costs nothing
+                print(f"[rc] corner look: its reading could not be planned ({type(exc).__name__}: {exc})", flush=True)
+                self.world = world
+                continue
+            if jobs:
+                print(f"[rc] the look at the corner gives the job" + ("" if packet.get("check_corner_pose") else " (none from the start pose)") + f", at step {step}; "
+                      f"time used in act {getattr(self, 'spent', 0.0):.1f} s", flush=True)
+                return jobs, other_world
+        self.world = world                                    # (the world of the reading as it was)
+        return [], world
+
+    def _cornered(self, packet, world, t0, first=None):
+        """The corner look, then what `_start` does without it: the brightness re-readings, and the jobs. `first`:
+        the jobs of the first look when it gave some and only asked for a part's place to be checked from there
+        (packet["check_corner_pose"]): they are done as they were when the look gives nothing better."""
+        jobs, other = yield from self._corner(packet, world, t0)
+        if not jobs and first:
+            jobs, other = first, world
+        world = other
+        if not jobs:
+            jobs, world = self._reread(jobs, world, t0)
+        if not jobs:
+            return "nothing to do"
+        return (yield from self._run(self.arm, world, jobs))
 
     def _reread(self, jobs, world, t0):
         """(RELIT_TASKS) Everything that exists has been tried and there is no job: the first observation is read
@@ -646,7 +744,7 @@ class RCPolicy(Policy):
                 packet, t0 = around, time.perf_counter()
                 self.relit = getattr(self, "around_way", self.relit)   # (the later looks of this repetition read the same way)
             else:
-                seen = yield from skills.home_look(arm, before.fixture(), [s_ for spheres_ in placed.values() for s_ in spheres_])
+                seen = yield from skills.home_look(arm, _fixture_of(before), [s_ for spheres_ in placed.values() for s_ in spheres_])
                 if seen is None:
                     log("second attempt -> the start pose was not reached: no fresh look")
                     break
@@ -765,7 +863,7 @@ class RCPolicy(Policy):
                 log(f"second attempt -> no fresh look: step {self.world.step_index}, time used in act {self.spent:.1f} s")
                 break
             before = self.world
-            seen = yield from skills.home_look(arm, before.fixture(), None)
+            seen = yield from skills.home_look(arm, _fixture_of(before), None)
             if seen is None:
                 log("second attempt -> the start pose was not reached: no fresh look")
                 break
@@ -845,6 +943,7 @@ class RCPolicy(Policy):
         """Look again from the start pose turned a little about the shoulder (hand empty), keep what that look gives
         if the perception accepts it, then do the jobs."""
         kin, arm = self.kin, self.arm
+        flagged = bool(packet.get("check_corner_pose"))       # (the first look's own request stands whatever the next look says)
         for off in offsets:
             q = kin.HOME_Q.copy()
             q[0] = float(np.clip(q[0] + off, kin.J1_RANGE[0] + 0.05, kin.J1_RANGE[1] - 0.05))
@@ -864,6 +963,11 @@ class RCPolicy(Policy):
                 print(f"[rc] second look from the shoulder turned {off:+.2f} rad used at step {self.world.step_index}", flush=True)
                 break
         jobs, world = self._plan(packet, t0)
+        if self._corner_wanted() and (not jobs or flagged or packet.get("check_corner_pose")):
+            first, first_world = jobs, world
+            jobs, world = yield from self._corner(packet, world, t0)
+            if not jobs and first:
+                jobs, world = first, first_world
         if not jobs:
             jobs, world = self._reread(jobs, world, t0)
         if not jobs:

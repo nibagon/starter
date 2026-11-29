@@ -1,6 +1,8 @@
 {
  "2": {
   "LEAN_RETREAT": true,
+  "THIN_TIP": true,
+  "THIN_TIP_BELOW": 0.026,
   "TIP_CHECK": true
  },
  "4": {
